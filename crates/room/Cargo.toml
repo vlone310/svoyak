@@ -1,0 +1,20 @@
+[package]
+name = "svoyak-room"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Room for the «Своя игра» quiz: phones as buzzers with a fair first press"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+clap = { version = "4.6.10", features = ["derive"] }
+futures-util = "0.3.34"
+if-addrs = "0.16.0"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+rand = "0.10.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-std", "io-util"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"

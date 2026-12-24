@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1045">
+<title>Ведущий · Своя игра</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="host" class="host" hidden>
+  <p id="title" class="title"></p>
+  <p id="question" class="question"></p>
+  <section id="answer-box" class="answer">
+    <h2>Правильный ответ</h2>
+    <p id="answer"></p>
+  </section>
+  <p id="note" class="note"></p>
+  <p id="status" class="status" role="status"></p>
+  <div id="extra" class="panel"></div>
+  <div id="actions"></div>
+  <ul id="players" class="players"></ul>
+</main>
+<p id="message" class="join" role="alert" hidden></p>
+<p id="offline" class="offline" role="status" hidden>Нет связи, подключаемся…</p>
+<script type="module" src="/host.js"></script>
+</body>
+</html>
