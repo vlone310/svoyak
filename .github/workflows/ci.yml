@@ -29,3 +29,13 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo run --locked -p svoyak-core --example check_pack -- packs/example
+
+  editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked -p svoyak-core --example pack_json
+      - run: npm install --prefix apps/desktop/e2e --no-save playwright@1
+      - run: npx --prefix apps/desktop/e2e playwright install --with-deps chromium
+      - run: node apps/desktop/e2e/editor.mjs
