@@ -1,0 +1,101 @@
+# Example pack. All fields are described in docs/pack-format.md
+format: 1
+title: Пример пака
+author: Команда «Своей игры»
+description: Два коротких раунда, спецвопросы, финал и перестрелка.
+
+# Any rule may be left out, then its default applies.
+rules:
+  timers:
+    buzz: 5     # seconds to press the button
+    answer: 15  # seconds to answer
+
+rounds:
+  - name: Первый раунд
+    prices: [100, 200, 300]
+    themes:
+      - name: Космос
+        questions:
+          - text: Эта планета ближе всех к Солнцу.
+            answer: Меркурий
+          - text: Он первым вышел в открытый космос.
+            answer: Алексей Леонов
+            accept: [Леонов]
+            comment: Выход состоялся 18 марта 1965 года.
+          - text: На этой планете находится самый высокий вулкан Солнечной системы.
+            answer: Марс
+            comment: Это гора Олимп.
+
+      - name: Литература
+        questions:
+          - text: Он написал роман «Евгений Онегин».
+            answer: Александр Пушкин
+            accept: [Пушкин]
+          - text: В этом городе живёт Шерлок Холмс.
+            answer: Лондон
+            type: auction
+          - text: Так зовут коня Дон Кихота.
+            answer: Росинант
+
+      - name: Химия
+        questions:
+          - text: Газ с формулой O₂.
+            answer: Кислород
+          - text: Этот металл остаётся жидким при комнатной температуре.
+            answer: Ртуть
+            type: cat
+            cat_theme: Градусники
+            cat_price: 300
+          - text: Символ Au обозначает этот элемент.
+            answer: Золото
+
+  - name: Второй раунд
+    prices: [200, 400, 600]
+    themes:
+      - name: География
+        questions:
+          - text: Столица Австралии.
+            answer: Канберра
+          - text: Самое глубокое озеро мира.
+            answer: Байкал
+          - text: Через эту столицу протекают Дунай и Сава.
+            answer: Белград
+            type: cat   # the player picks the price: 200 or 600
+
+      - name: Числа
+        questions:
+          - text: Столько сторон у шестиугольника.
+            answer: 6
+            accept: [шесть]
+          - text: Столько клеток на шахматной доске.
+            answer: 64
+          - text: Наименьшее трёхзначное простое число.
+            answer: 101
+            host_note: Читать «сто один».
+
+final:
+  themes:
+    - name: Музыка
+      questions:
+        - text: Он написал балет «Лебединое озеро».
+          answer: Пётр Чайковский
+          accept: [Чайковский]
+    - name: Живопись
+      questions:
+        - text: Он написал картину «Девятый вал».
+          answer: Иван Айвазовский
+          accept: [Айвазовский]
+    - name: Изобретения
+      questions:
+        - text: В 1876 году Александр Белл получил патент на это устройство.
+          answer: Телефон
+
+# Played only if the leaders are tied after the final.
+tiebreak:
+  - name: Животные
+    questions:
+      - text: Самое крупное животное на Земле.
+        answer: Синий кит
+        accept: [Голубой кит]
+      - text: Эта птица откладывает самые большие яйца.
+        answer: Страус
