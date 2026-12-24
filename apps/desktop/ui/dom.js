@@ -11,9 +11,9 @@ export function el(tag, props = {}, ...children) {
 
 export const text = (tag, className, textContent) => el(tag, { className, textContent });
 
+const toast = document.getElementById("toast");
 let timer;
 export function showError(error) {
-  const toast = document.getElementById("toast");
   const message = String(error);
   toast.textContent = message[0].toUpperCase() + message.slice(1);
   // An open dialog covers the page, so the message goes inside it.

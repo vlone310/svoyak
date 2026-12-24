@@ -3,6 +3,8 @@ import { el, showError, text } from "./dom.js";
 
 const { invoke } = window.__TAURI__.core;
 const dialog = document.getElementById("packs");
+/** Only this part is redrawn: an error message lives next to it in the dialog. */
+const content = document.getElementById("pack-list");
 let report = null;
 let importing = false;
 
@@ -22,7 +24,7 @@ async function draw() {
 }
 
 function render(packs) {
-  dialog.replaceChildren(
+  content.replaceChildren(
     el(
       "header",
       {},
@@ -58,7 +60,7 @@ function packRow(pack) {
   return el(
     "li",
     { className: pack.error ? "pack broken" : "pack" },
-    el("div", {}, text("h3", "", pack.title), text("p", "", pack.error ?? about.join(" · "))),
+    el("div", {}, text("h3", "", pack.title), text("p", "about", pack.error ?? about.join(" · "))),
     pack.error
       ? null
       : el("button", {
@@ -93,6 +95,7 @@ function reportView() {
 }
 
 async function importSiq() {
+  report = null;
   importing = true;
   await draw();
   try {

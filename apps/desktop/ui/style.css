@@ -139,12 +139,14 @@ h1, h2 { font-family: Oswald, sans-serif; font-weight: 600; line-height: 1.1; }
 /* Pack list */
 dialog { margin: auto; width: min(92vw, calc(var(--u) * 70)); max-height: 88vh; border: 0; border-radius: calc(var(--u) * 1); padding: calc(var(--u) * 2.4); background: #101a66; color: var(--white); }
 dialog::backdrop { background: rgb(7 13 58 / 0.8); }
-dialog[open] { display: flex; flex-direction: column; gap: calc(var(--u) * 1.4); }
+dialog[open] { display: flex; }
+#pack-list { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--u) * 1.4); }
 dialog h2 { font-size: calc(var(--u) * 3); }
 dialog header, dialog footer { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); }
 dialog .scroll { overflow-y: auto; min-height: 0; list-style: none; padding: 0; display: grid; gap: var(--gap); align-content: start; }
 dialog .pack { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--u) * 2); background: var(--blue); border-radius: calc(var(--u) * 0.6); padding: calc(var(--u) * 1) calc(var(--u) * 1.4); }
 dialog .pack.broken { background: #28337f; }
 dialog .pack p { color: var(--mist); overflow-wrap: anywhere; white-space: pre-line; }
+dialog .pack:not(.broken) .about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 dialog .report { background: #28337f; border-radius: calc(var(--u) * 0.6); padding: calc(var(--u) * 1) calc(var(--u) * 1.4); max-height: 30vh; overflow-y: auto; }
 dialog .report ul { padding-left: 1.2em; }
