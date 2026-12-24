@@ -38,8 +38,8 @@ impl Default for Limits {
 pub enum SiqError {
     #[error("не удалось прочитать файл: {0}")]
     Io(#[from] io::Error),
-    #[error("это не пак SIGame: файл не является архивом .siq или повреждён ({0})")]
-    BadArchive(ZipError),
+    #[error("это не пак SIGame: файл не является архивом .siq или повреждён")]
+    BadArchive(#[source] ZipError),
     #[error("это не пак SIGame: в архиве нет content.xml")]
     NoContent,
     #[error("описание пака повреждено: {0}")]
