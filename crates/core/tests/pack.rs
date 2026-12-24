@@ -5,7 +5,7 @@ const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/example"
 fn problems(source: &str) -> Vec<String> {
     match Pack::from_yaml(source) {
         Err(PackError::Invalid(list)) => list.iter().map(ToString::to_string).collect(),
-        other => panic!("ожидались ошибки в содержании, получено {other:?}"),
+        other => panic!("expected content errors, got {other:?}"),
     }
 }
 
@@ -17,7 +17,7 @@ fn example_loads_and_survives_saving() {
         pack.rounds[0].themes[2].questions[1].kind,
         QuestionType::Cat
     );
-    // Число в ответе читается как текст.
+    // A number in an answer is read as text.
     assert_eq!(pack.rounds[1].themes[1].questions[1].answer, "64");
     assert_eq!(Pack::from_yaml(&pack.to_yaml().unwrap()).unwrap(), pack);
 }
@@ -83,7 +83,7 @@ final:
     ] {
         assert!(
             found.iter().any(|p| p == expected),
-            "нет «{expected}» в {found:#?}"
+            "missing «{expected}» in {found:#?}"
         );
     }
     assert_eq!(found.len(), 14, "{found:#?}");
@@ -111,4 +111,41 @@ fn missing_media_file_is_reported() {
     std::fs::write(dir.join("cat.png"), "").unwrap();
     assert!(Pack::load(&dir).is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn reports_empty_sections_and_bad_final_prices() {
+    let found = problems(
+        r#"
+format: 1
+title: Т
+rounds:
+  - {name: "", themes: []}
+  - name: Два
+    themes: [{name: " ", questions: [{text: в, answer: о, price: 0}]}]
+final:
+  themes: [{name: Ф, questions: [{text: в, answer: о, price: 100}]}]
+"#,
+    );
+    assert_eq!(
+        found,
+        [
+            "раунд 1: пустое название",
+            "раунд 1: нет ни одной темы",
+            "раунд 2, тема 1 « »: пустое название",
+            "финал, тема 1 «Ф»: в финале цен нет, игроки делают ставки",
+            "раунд 2, тема 1 « », вопрос 1: price должна быть больше нуля",
+        ]
+    );
+    assert_eq!(
+        problems("format: 1\ntitle: Т\nrounds: []\n"),
+        ["rounds: нужен хотя бы один раунд"]
+    );
+}
+
+#[test]
+fn loads_a_file_directly_and_reports_a_missing_one() {
+    assert!(Pack::load(format!("{EXAMPLE}/pack.yaml")).is_ok());
+    let missing = Pack::load(format!("{EXAMPLE}/nothing.yaml"));
+    assert!(matches!(missing, Err(PackError::Io(_))));
 }

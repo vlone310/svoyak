@@ -1,14 +1,14 @@
-# Пример пака. Описание всех полей: docs/pack-format.md
+# Example pack. All fields are described in docs/pack-format.md
 format: 1
 title: Пример пака
 author: Команда «Своей игры»
 description: Два коротких раунда, спецвопросы, финал и перестрелка.
 
-# Любое правило можно не указывать, тогда действует обычное.
+# Any rule may be left out, then its default applies.
 rules:
   timers:
-    buzz: 5     # секунд на нажатие кнопки
-    answer: 15  # секунд на ответ
+    buzz: 5     # seconds to press the button
+    answer: 15  # seconds to answer
 
 rounds:
   - name: Первый раунд
@@ -60,7 +60,7 @@ rounds:
             answer: Байкал
           - text: Через эту столицу протекают Дунай и Сава.
             answer: Белград
-            type: cat   # цену выберет игрок: 200 или 600
+            type: cat   # the player picks the price: 200 or 600
 
       - name: Числа
         questions:
@@ -90,7 +90,7 @@ final:
         - text: В 1876 году Александр Белл получил патент на это устройство.
           answer: Телефон
 
-# Играется, только если после финала у лидеров поровну очков.
+# Played only if the leaders are tied after the final.
 tiebreak:
   - name: Животные
     questions:

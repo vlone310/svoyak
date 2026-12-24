@@ -1,21 +1,21 @@
 use crate::Question;
 
-/// Решение судьи об ответе.
+/// A judge's decision on an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ruling {
     Correct,
     Wrong,
-    /// Судья не решает сам: партия ждёт [`HostCommand::Judge`](crate::HostCommand::Judge).
+    /// The judge does not decide: the game waits for [`HostCommand::Judge`](crate::HostCommand::Judge).
     AskHost,
 }
 
-/// Способ судейства. Вызывается, когда игрок прислал ответ текстом;
-/// устный ответ всегда оценивает ведущий.
+/// A way of judging. Called when a player sends a typed answer;
+/// spoken answers are always judged by the host.
 pub trait Judge: Send + Sync {
     fn rule(&self, question: &Question, answer: &str) -> Ruling;
 }
 
-/// Все ответы оценивает ведущий.
+/// The host judges every answer.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HostJudge;
 

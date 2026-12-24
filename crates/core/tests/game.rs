@@ -15,7 +15,7 @@ fn example() -> Pack {
     Pack::load(EXAMPLE).unwrap()
 }
 
-/// Партия по примеру пака, заставка уже пройдена.
+/// A game on the example pack, past the intro.
 fn started(pack: Pack) -> Game {
     let mut game = Game::new(pack, players()).unwrap();
     go(&mut game);
@@ -32,7 +32,7 @@ fn judge(game: &mut Game, correct: bool) -> Vec<Event> {
 
 fn choose(game: &mut Game, theme: usize, question: usize) {
     let Phase::Choosing { player } = game.state().phase else {
-        panic!("сейчас не выбор вопроса: {:?}", game.state().phase);
+        panic!("not picking a question: {:?}", game.state().phase);
     };
     let command = PlayerCommand::Choose { theme, question };
     game.player(player, command).unwrap();
@@ -42,7 +42,7 @@ fn buzz(game: &mut Game, player: PlayerId) {
     game.player(player, PlayerCommand::Buzz).unwrap();
 }
 
-/// Обычный вопрос, на который верно отвечает `player`.
+/// A normal question that `player` answers right.
 fn win(game: &mut Game, theme: usize, question: usize, player: PlayerId) {
     choose(game, theme, question);
     go(game);
@@ -71,7 +71,7 @@ fn secs(game: &mut Game, seconds: u64) -> Vec<Event> {
 fn full_game_from_first_round_to_final() {
     let mut game = started(example());
 
-    // Раунд 1. Боря ошибается, Вера отвечает верно и получает ход.
+    // Round 1. B is wrong, C is right and gets the turn.
     choose(&mut game, 0, 0);
     go(&mut game);
     buzz(&mut game, B);
@@ -82,13 +82,13 @@ fn full_game_from_first_round_to_final() {
     assert_eq!(scores(&game), [0, -100, 100]);
     assert_eq!(game.state().chooser, C);
 
-    // Кот в мешке с заданной темой и ценой уходит Ане.
+    // A cat in the bag with its own theme and price goes to A.
     choose(&mut game, 2, 1);
     let Phase::CatRecipient {
         theme, candidates, ..
     } = &game.state().phase
     else {
-        panic!("ожидался кот в мешке");
+        panic!("expected a cat in the bag");
     };
     assert_eq!(
         (theme.as_str(), &candidates[..]),
@@ -100,7 +100,7 @@ fn full_game_from_first_round_to_final() {
     go(&mut game);
     assert_eq!(scores(&game), [300, -100, 100]);
 
-    // Аукцион: Аня ставит 200, остальным перебить нечем.
+    // Auction: A bids 200, nobody can afford to raise.
     choose(&mut game, 1, 1);
     bid(&mut game, A, Bid::Amount(200)).unwrap();
     go(&mut game);
@@ -120,13 +120,13 @@ fn full_game_from_first_round_to_final() {
     }
     assert_eq!(scores(&game), [400, 600, 400]);
 
-    // Раунд 2 начинает отстающий, при равенстве сидящий раньше.
+    // The lowest score starts round 2; on a tie, the earlier seat.
     assert_eq!(game.state().round.name, "Второй раунд");
     assert_eq!(game.state().phase, Phase::RoundIntro);
     go(&mut game);
     assert_eq!(game.state().phase, Phase::Choosing { player: A });
 
-    // Кот без цены: получатель выбирает наименьшую или наибольшую.
+    // A cat without a price: the receiver picks the lowest or the highest.
     choose(&mut game, 0, 2);
     game.player(A, PlayerCommand::GiveCat { to: B }).unwrap();
     let error = game.player(B, PlayerCommand::SetCatPrice { price: 400 });
@@ -143,7 +143,7 @@ fn full_game_from_first_round_to_final() {
     }
     assert_eq!(scores(&game), [1000, 0, 1600]);
 
-    // Финал: Боря с нулём не проходит, темы убирают от отстающего.
+    // Final: B has zero and does not qualify, themes are removed starting from the lowest score.
     assert_eq!(game.state().round.kind, RoundKind::Final);
     let active: Vec<bool> = game.state().players.iter().map(|p| p.active).collect();
     assert_eq!(active, [true, false, true]);
@@ -159,7 +159,7 @@ fn full_game_from_first_round_to_final() {
     assert_eq!(too_much, Err(CommandError::BadBid));
     game.player(A, PlayerCommand::FinalBet { amount: 1000 })
         .unwrap();
-    // Ставка видна только ведущему.
+    // Only the host sees the bet.
     assert!(
         !serde_json::to_string(game.state())
             .unwrap()
@@ -174,7 +174,7 @@ fn full_game_from_first_round_to_final() {
         game.player(player, PlayerCommand::Answer { text: text.into() })
             .unwrap();
     }
-    // Первым оценивают отстающего.
+    // The lowest score is judged first.
     assert!(
         matches!(&game.state().phase, Phase::FinalJudging { player: A, given, .. } if given == "Айвазовский")
     );
@@ -182,7 +182,7 @@ fn full_game_from_first_round_to_final() {
     judge(&mut game, false);
     assert_eq!(scores(&game), [2000, 0, 900]);
     let Phase::Reveal { answer, .. } = &game.state().phase else {
-        panic!("ожидался правильный ответ");
+        panic!("expected the answer to be revealed");
     };
     assert_eq!(answer, "Иван Айвазовский");
     go(&mut game);
@@ -198,12 +198,12 @@ fn game_never_stalls_when_nobody_acts() {
     let mut game = Game::new(pack, players()).unwrap();
     for _ in 0..500 {
         secs(&mut game, 10);
-        // Кот и аукцион дают слово без кнопки, а ответ оценивает только ведущий.
+        // Cats and auctions skip the button, and only the host judges answers.
         if matches!(game.state().phase, Phase::Answering { .. }) {
             judge(&mut game, false);
         }
     }
-    // Ни у кого нет очков, поэтому финала нет.
+    // Nobody has points, so there is no final.
     assert!(matches!(game.state().phase, Phase::GameOver { .. }));
 }
 
@@ -274,7 +274,7 @@ fn wrong_player_cannot_buzz_twice_and_everyone_wrong_reveals() {
     }
     assert!(matches!(game.state().phase, Phase::Reveal { .. }));
     go(&mut game);
-    // Никто не ответил, ход остаётся у того же игрока.
+    // Nobody was right, so the same player picks again.
     assert_eq!(game.state().phase, Phase::Choosing { player: A });
     assert_eq!(scores(&game), [-100, -100, -100]);
 }
@@ -295,7 +295,7 @@ fn queued_press_answers_next() {
     );
     judge(&mut game, false);
     assert!(
-        matches!(&game.state().phase, Phase::Answering { player: C, queue, .. } if queue == &[A])
+        matches!(&game.state().phase, Phase::Answering { player: C, queue, attempted, .. } if queue == &[A] && attempted == &[B])
     );
 }
 
@@ -386,16 +386,16 @@ fn auction_goes_from_lowest_score_and_all_in_beats_only_all_in() {
         Err(CommandError::BadBid)
     );
     bid(&mut game, A, Bid::Amount(300)).unwrap();
-    // После выбравшего вопрос торгуется тот, у кого меньше очков.
+    // After the opener, the player with the lower score bids.
     assert_eq!(bid(&mut game, B, Bid::Pass), Err(CommandError::NotYourTurn));
     assert_eq!(
         bid(&mut game, C, Bid::Amount(300)),
         Err(CommandError::BadBid)
     );
     bid(&mut game, C, Bid::AllIn).unwrap();
-    // Аня выбыла, Боре осталось только пойти ва-банк или спасовать.
+    // A is out, B can only go all in or pass.
     let Phase::Auction(auction) = &game.state().phase else {
-        panic!("ожидались торги");
+        panic!("expected an auction");
     };
     assert_eq!(
         (auction.turn, auction.min_bid, &auction.out[..]),
@@ -465,7 +465,7 @@ fn host_can_fix_a_verdict_and_cancel_a_question() {
     assert_eq!(game.state().phase, Phase::Choosing { player: B });
 }
 
-/// Проводит партию сразу к финалу с заданным счётом.
+/// Takes the game straight to the final with the given scores.
 fn at_final(pack: Pack, score: [i64; 3]) -> Game {
     let mut game = started(pack);
     for (player, score) in [A, B, C].into_iter().zip(score) {
@@ -483,7 +483,7 @@ fn tie_is_settled_by_tiebreak_among_leaders() {
     go(&mut game);
     secs(&mut game, 20);
     secs(&mut game, 20);
-    // Ставок никто не сделал, поэтому у всех по 1, и ответов тоже нет.
+    // Nobody made a bet, so everyone bet 1, and nobody answered either.
     secs(&mut game, 30);
     go(&mut game);
     secs(&mut game, 30);
@@ -540,7 +540,7 @@ fn judge_can_be_replaced() {
     assert_eq!(scores(&game), [-100, 100, 0]);
 }
 
-/// Каждая команда из `actions` действительно выполняется.
+/// Every command from `actions` really works.
 #[test]
 fn offered_host_actions_work() {
     let script: [fn(&mut Game); 6] = [
@@ -576,4 +576,287 @@ fn bad_players_are_rejected() {
         Game::new(example(), twice).err(),
         Some(CommandError::BadPlayers)
     );
+}
+
+#[test]
+fn host_sets_who_picks_next() {
+    let mut game = Game::new(example(), players()).unwrap();
+    game.host(HostCommand::SetChooser { player: C }).unwrap();
+    go(&mut game);
+    assert_eq!(game.state().phase, Phase::Choosing { player: C });
+    game.host(HostCommand::SetChooser { player: B }).unwrap();
+    assert_eq!(game.state().phase, Phase::Choosing { player: B });
+    choose(&mut game, 0, 0);
+    let late = game.host(HostCommand::SetChooser { player: A });
+    assert_eq!(late, Err(CommandError::WrongPhase));
+}
+
+#[test]
+fn every_command_is_rejected_outside_its_phase() {
+    let everything = [
+        PlayerCommand::Choose {
+            theme: 0,
+            question: 0,
+        },
+        PlayerCommand::Buzz,
+        PlayerCommand::GiveCat { to: B },
+        PlayerCommand::SetCatPrice { price: 100 },
+        PlayerCommand::Bid { bid: Bid::AllIn },
+        PlayerCommand::Answer { text: "?".into() },
+        PlayerCommand::RemoveFinalTheme { theme: 0 },
+        PlayerCommand::FinalBet { amount: 1 },
+    ];
+    let mut game = Game::new(example(), players()).unwrap();
+    let before = game.state().clone();
+    for command in everything {
+        let result = game.player(A, command.clone());
+        assert_eq!(result, Err(CommandError::WrongPhase), "{command:?}");
+    }
+    for command in [
+        HostCommand::Judge { correct: true },
+        HostCommand::Rejudge {
+            attempt: 0,
+            correct: true,
+        },
+        HostCommand::CancelQuestion,
+    ] {
+        let result = game.host(command.clone());
+        assert_eq!(result, Err(CommandError::WrongPhase), "{command:?}");
+    }
+    go(&mut game);
+    assert_eq!(
+        game.host(HostCommand::Continue),
+        Err(CommandError::WrongPhase)
+    );
+    game.host(HostCommand::Pause).unwrap();
+    assert_eq!(game.host(HostCommand::EndRound), Err(CommandError::Paused));
+    game.host(HostCommand::Resume).unwrap();
+    assert_eq!(game.state().players, before.players);
+}
+
+#[test]
+fn unknown_players_and_cells_are_rejected() {
+    let stranger = PlayerId(9);
+    let mut game = started(example());
+    assert_eq!(
+        game.player(stranger, PlayerCommand::Buzz),
+        Err(CommandError::UnknownPlayer)
+    );
+    for command in [
+        HostCommand::SetChooser { player: stranger },
+        HostCommand::SetScore {
+            player: stranger,
+            score: 1,
+        },
+    ] {
+        assert_eq!(game.host(command), Err(CommandError::UnknownPlayer));
+    }
+    let not_mine = game.player(
+        B,
+        PlayerCommand::Choose {
+            theme: 0,
+            question: 0,
+        },
+    );
+    assert_eq!(not_mine, Err(CommandError::NotYourTurn));
+    win(&mut game, 0, 0, A);
+    for (theme, question) in [(0, 0), (0, 9), (9, 0)] {
+        let result = game.player(A, PlayerCommand::Choose { theme, question });
+        assert_eq!(result, Err(CommandError::Unavailable));
+    }
+}
+
+#[test]
+fn invalid_pack_cannot_start() {
+    let mut pack = example();
+    pack.rounds.clear();
+    assert_eq!(
+        Game::new(pack, players()).err(),
+        Some(CommandError::BadPack)
+    );
+}
+
+#[test]
+fn cat_goes_to_an_opponent_unless_rules_allow_self() {
+    let mut game = started(example());
+    choose(&mut game, 2, 1);
+    let to_self = game.player(A, PlayerCommand::GiveCat { to: A });
+    assert_eq!(to_self, Err(CommandError::BadRecipient));
+
+    let mut pack = example();
+    pack.rules.cat_to_self = true;
+    let mut game = started(pack);
+    choose(&mut game, 2, 1);
+    game.player(A, PlayerCommand::GiveCat { to: A }).unwrap();
+    assert!(matches!(
+        game.state().phase,
+        Phase::Reading {
+            answerer: Some(A),
+            ..
+        }
+    ));
+
+    // With no opponents the cat stays with the only player.
+    let mut solo = Game::new(example(), vec![(A, "Аня".into())]).unwrap();
+    go(&mut solo);
+    choose(&mut solo, 2, 1);
+    assert!(matches!(
+        solo.state().phase,
+        Phase::Reading {
+            answerer: Some(A),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn auction_timeouts_bid_nominal_and_then_pass() {
+    let mut game = started(example());
+    for player in [A, B, C] {
+        set_score(&mut game, player, 1000);
+    }
+    choose(&mut game, 1, 1);
+    let blocked = game.host(HostCommand::SetScore {
+        player: A,
+        score: 0,
+    });
+    assert_eq!(blocked, Err(CommandError::WrongPhase));
+    let first = secs(&mut game, 20);
+    assert_eq!(
+        first,
+        [Event::BidMade {
+            player: A,
+            bid: Bid::Amount(200)
+        }]
+    );
+    bid(&mut game, B, Bid::Pass).unwrap();
+    let last = secs(&mut game, 20);
+    assert!(last.contains(&Event::BidMade {
+        player: C,
+        bid: Bid::Pass
+    }));
+    assert!(last.contains(&Event::AuctionWon {
+        player: A,
+        amount: 200
+    }));
+}
+
+#[test]
+fn penalty_can_be_turned_off_but_own_bets_are_still_lost() {
+    let mut pack = example();
+    pack.rules.wrong_answer_penalty = false;
+    let mut game = started(pack);
+    choose(&mut game, 0, 0);
+    go(&mut game);
+    buzz(&mut game, A);
+    judge(&mut game, false);
+    assert_eq!(scores(&game), [0, 0, 0]);
+    game.host(HostCommand::CancelQuestion).unwrap();
+    choose(&mut game, 1, 1);
+    go(&mut game);
+    judge(&mut game, false);
+    assert_eq!(scores(&game), [-200, 0, 0]);
+}
+
+#[test]
+fn queue_respects_locks_attempts_and_solo_questions() {
+    let mut pack = example();
+    pack.rules.queue_presses = true;
+    let mut game = started(pack);
+    choose(&mut game, 0, 0);
+    buzz(&mut game, C); // false start
+    go(&mut game);
+    buzz(&mut game, A);
+    assert_eq!(
+        game.player(C, PlayerCommand::Buzz),
+        Err(CommandError::Locked)
+    );
+    judge(&mut game, false);
+    buzz(&mut game, B);
+    assert_eq!(
+        game.player(A, PlayerCommand::Buzz),
+        Err(CommandError::AlreadyAnswered)
+    );
+    judge(&mut game, true);
+    go(&mut game);
+
+    choose(&mut game, 1, 1);
+    go(&mut game);
+    assert_eq!(
+        game.player(C, PlayerCommand::Buzz),
+        Err(CommandError::WrongPhase)
+    );
+}
+
+#[test]
+fn typed_answer_in_a_round_waits_for_the_host() {
+    let mut game = started(example());
+    choose(&mut game, 0, 0);
+    go(&mut game);
+    buzz(&mut game, B);
+    let answer = PlayerCommand::Answer {
+        text: "Меркурий".into(),
+    };
+    assert_eq!(
+        game.player(A, answer.clone()),
+        Err(CommandError::NotYourTurn)
+    );
+    game.player(B, answer).unwrap();
+    assert!(
+        matches!(&game.state().phase, Phase::Answering { given: Some(text), .. } if text == "Меркурий")
+    );
+    judge(&mut game, true);
+    // Repeating the same verdict changes nothing, a missing attempt is an error.
+    let same = game.host(HostCommand::Rejudge {
+        attempt: 0,
+        correct: true,
+    });
+    assert_eq!(same, Ok(vec![]));
+    let missing = game.host(HostCommand::Rejudge {
+        attempt: 5,
+        correct: true,
+    });
+    assert_eq!(missing, Err(CommandError::Unavailable));
+    assert_eq!(scores(&game), [0, 100, 0]);
+}
+
+#[test]
+fn single_theme_final_starts_with_bets_and_uses_the_judge() {
+    struct Generous;
+    impl Judge for Generous {
+        fn rule(&self, _: &Question, _: &str) -> Ruling {
+            Ruling::Correct
+        }
+    }
+    let mut pack = example();
+    pack.rounds.truncate(1);
+    pack.final_round.as_mut().unwrap().themes.truncate(1);
+    let mut game = Game::with_judge(pack, players(), Box::new(Generous)).unwrap();
+    set_score(&mut game, A, 300);
+    set_score(&mut game, B, 200);
+    game.host(HostCommand::EndRound).unwrap();
+    assert_eq!(
+        game.host(HostCommand::EndRound),
+        Err(CommandError::WrongPhase)
+    );
+    go(&mut game);
+    assert!(matches!(game.state().phase, Phase::FinalBets { .. }));
+    // C has no points and is not in the final.
+    let outsider = game.player(C, PlayerCommand::FinalBet { amount: 1 });
+    assert_eq!(outsider, Err(CommandError::NotYourTurn));
+    game.player(A, PlayerCommand::FinalBet { amount: 100 })
+        .unwrap();
+    game.player(B, PlayerCommand::FinalBet { amount: 200 })
+        .unwrap();
+    go(&mut game);
+    let answer = PlayerCommand::Answer {
+        text: "Чайковский".into(),
+    };
+    game.player(A, answer.clone()).unwrap();
+    assert_eq!(
+        game.player(A, answer.clone()),
+        Err(CommandError::AlreadyAnswered)
+    );
+    game.player(B, answer).unwrap();
+    assert_eq!(scores(&game), [400, 400, 0]);
 }

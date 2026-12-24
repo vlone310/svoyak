@@ -1,11 +1,11 @@
-//! Игровое ядро «Своей игры»: правила и формат паков, без интерфейса и сети.
+//! Core of the «Своя игра» quiz: rules and pack format, with no UI or networking.
 //!
-//! Пак загружается через [`Pack::load`] или [`Pack::from_yaml`], партия создаётся
-//! через [`Game::new`]. Дальше ядру передают команды игроков ([`Game::player`]),
-//! команды ведущего ([`Game::host`]) и прошедшее время ([`Game::advance`]).
-//! Каждый вызов возвращает список событий, а [`Game::state`] отдаёт полное
-//! состояние, которое можно показывать всем. Правильный ответ и тайные ставки
-//! есть только в [`Game::host_state`].
+//! A pack is loaded with [`Pack::load`] or [`Pack::from_yaml`], a game is created
+//! with [`Game::new`]. After that the core receives player commands ([`Game::player`]),
+//! host commands ([`Game::host`]) and elapsed time ([`Game::advance`]).
+//! Each call returns a list of events, and [`Game::state`] gives the full state,
+//! which is safe to show to everyone. The right answer and secret bets
+//! are only available in [`Game::host_state`].
 
 mod command;
 mod game;
