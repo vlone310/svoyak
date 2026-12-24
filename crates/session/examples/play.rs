@@ -15,7 +15,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let server = RoomServer::bind((Ipv4Addr::UNSPECIFIED, 8080).into()).await?;
     let room = server.create_room(RoomConfig::default());
-    let session = Session::start(&server, room, pack, ip);
+    let session = Session::start(&server, room, Some(pack), ip);
     let mut state = session.state();
     let url = state.borrow().join_url.clone();
     println!("{}\nИгроки: {url}", qr_text(&url).unwrap_or_default());

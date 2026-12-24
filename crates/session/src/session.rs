@@ -25,7 +25,8 @@ const PENALTY_SLACK: f64 = 0.35;
 /// [`Phase::Reveal`]; the host's link is available from [`Session::host_url`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SessionState {
-    pub pack_title: String,
+    /// `None` until a pack is loaded.
+    pub pack_title: Option<String>,
     /// Including the final.
     pub round_count: usize,
     pub join_url: String,
@@ -52,7 +53,7 @@ enum Request {
     Host(HostCommand),
 }
 
-/// A room with a pack loaded. Dropping it stops the game; the room stays open.
+/// A game in a room. Dropping it stops the game; the room stays open.
 pub struct Session {
     requests: mpsc::UnboundedSender<Request>,
     state: watch::Receiver<SessionState>,
@@ -61,19 +62,20 @@ pub struct Session {
 }
 
 impl Session {
-    /// Must be called inside a tokio runtime. `join_ip` overrides the address
+    /// Must be called inside a tokio runtime. Without a `pack` people can already
+    /// join, and the game begins after [`Self::load_pack`]. `join_ip` overrides the address
     /// that goes into the links, see [`RoomServer::join_url`].
     pub fn start(
         server: &RoomServer,
         room: RoomHandle,
-        pack: Pack,
+        pack: Option<Pack>,
         join_ip: Option<std::net::IpAddr>,
     ) -> Self {
         let join_url = server.join_url(&room, join_ip);
         let host_url = server.host_url(&room, join_ip);
         let state = SessionState {
-            pack_title: pack.title.clone(),
-            round_count: round_count(&pack),
+            pack_title: None,
+            round_count: 0,
             join_qr_svg: qr_svg(&join_url).unwrap_or_default(),
             join_url,
             host_connected: false,
@@ -134,7 +136,7 @@ impl Session {
         self.request(Request::NewGame);
     }
 
-    /// Replaces the pack and returns to the lobby.
+    /// Replaces the pack. Works only in the lobby.
     pub fn load_pack(&self, pack: Pack) {
         self.request(Request::LoadPack(Box::new(pack)));
     }
@@ -178,7 +180,7 @@ enum Buttons {
 
 struct Runner {
     room: RoomHandle,
-    pack: Pack,
+    pack: Option<Pack>,
     game: Option<Game>,
     seats: Vec<Seat>,
     people: Vec<Person>,
@@ -231,11 +233,11 @@ impl Runner {
         match request {
             Request::Begin => self.begin(),
             Request::NewGame => self.game = None,
-            Request::LoadPack(pack) => {
-                self.game = None;
+            Request::LoadPack(pack) if self.game.is_none() => {
                 self.error.clear();
-                self.pack = *pack;
+                self.pack = Some(*pack);
             }
+            Request::LoadPack(_) => {}
             Request::Host(command) => self.host(command),
         }
     }
@@ -368,7 +370,9 @@ impl Runner {
         if self.game.is_some() {
             return;
         }
-        let mut pack = self.pack.clone();
+        let Some(mut pack) = self.pack.clone() else {
+            return;
+        };
         let penalty = pack.rules.timers.false_start;
         pack.rules.timers.false_start = penalty.map(|s| (s - PENALTY_SLACK).max(s.min(0.05)));
         let players = self
@@ -511,7 +515,11 @@ impl Runner {
         self.sync_buttons();
         let host = match &self.game {
             Some(game) => panels::host_panel(&game.host_state(), self.menu),
-            None => panels::lobby_host_panel(&self.pack.title, self.people.len(), &self.error),
+            None => panels::lobby_host_panel(
+                self.pack.as_ref().map(|p| p.title.as_str()),
+                self.people.len(),
+                &self.error,
+            ),
         };
         self.room.set_host_panel(host);
         self.publish();
@@ -599,8 +607,8 @@ impl Runner {
     }
 
     fn publish(&mut self) {
-        self.state.pack_title.clone_from(&self.pack.title);
-        self.state.round_count = round_count(&self.pack);
+        self.state.pack_title = self.pack.as_ref().map(|p| p.title.clone());
+        self.state.round_count = self.pack.as_ref().map_or(0, round_count);
         self.state.game = self.game.as_ref().map(|g| g.state().clone());
         self.state.players = match &self.game {
             None => (self.people.iter())

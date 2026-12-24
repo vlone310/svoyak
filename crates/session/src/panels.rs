@@ -335,7 +335,14 @@ pub fn spectator_panel() -> PlayerPanel {
     message("Партия уже идёт", "Вы сможете войти в следующую")
 }
 
-pub fn lobby_host_panel(pack: &str, players: usize, error: &str) -> HostPanel {
+pub fn lobby_host_panel(pack: Option<&str>, players: usize, error: &str) -> HostPanel {
+    let Some(pack) = pack else {
+        return HostPanel {
+            title: "Пак ещё не выбран".into(),
+            note: "Выберите его на компьютере с табло".into(),
+            ..HostPanel::default()
+        };
+    };
     let note = match (error, players) {
         ("", 0) => "Ждём игроков: они входят по QR-коду с табло".into(),
         ("", n) => format!("Игроков в комнате: {n}"),

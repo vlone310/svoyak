@@ -23,7 +23,7 @@ cargo run --release -p svoyak-session --example play -- packs/example
 ```rust
 let server = RoomServer::bind((Ipv4Addr::UNSPECIFIED, 8080).into()).await?;
 let room = server.create_room(RoomConfig::default());
-let session = Session::start(&server, room, Pack::load("packs/example")?, None);
+let session = Session::start(&server, room, Some(Pack::load("packs/example")?), None);
 
 let mut state = session.state();      // watch::Receiver<SessionState>
 let mut events = session.events();    // события ядра для звуков и анимаций
@@ -34,5 +34,5 @@ while state.changed().await.is_ok() {
 
 - `SessionState.game` равен `None` в лобби, а во время партии это `GameState` ядра. Правильный ответ бывает в нём только в фазе `Reveal`.
 - `session.host_url()` ведёт на экран с ответами, поэтому в состояние он не входит.
-- `begin()`, `new_game()`, `load_pack(pack)` и `host(command)` управляют партией с компьютера. Начать партию и вернуться в лобби может и ведущий.
+- `begin()`, `new_game()`, `load_pack(pack)` и `host(command)` управляют партией с компьютера. Пак можно не передавать сразу и загрузить через `load_pack`, пока игроки входят; во время партии он не меняется. Начать партию и вернуться в лобби может и ведущий.
 - `RoomServer` и `Session` должны жить всю игру.

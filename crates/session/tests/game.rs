@@ -51,12 +51,12 @@ struct Table {
 }
 
 impl Table {
-    async fn new(pack: Pack) -> Self {
+    async fn new(pack: impl Into<Option<Pack>>) -> Self {
         let server = RoomServer::bind((Ipv4Addr::LOCALHOST, 0).into())
             .await
             .unwrap();
         let room = server.create_room(RoomConfig::default());
-        let session = Session::start(&server, room.clone(), pack, None);
+        let session = Session::start(&server, room.clone(), pack.into(), None);
         let state = session.state();
         Self {
             server,
@@ -524,4 +524,28 @@ async fn pause_keeps_the_buttons_dark() {
     table
         .until_phase(|p| matches!(p, Phase::Answering { .. }))
         .await;
+}
+
+#[tokio::test]
+async fn pack_can_be_chosen_while_people_join() {
+    let mut table = Table::new(None).await;
+    let _anna = table.player("Анна").await;
+    let mut host = table.host().await;
+    host.until("host_state", |m| m["panel"]["title"] == "Пак ещё не выбран")
+        .await;
+    table.session.begin(); // nothing to play yet
+    table.session.load_pack(short_pack("{}"));
+    let lobby = table
+        .until(|s| s.pack_title.is_some() && !s.players.is_empty())
+        .await;
+    assert!(lobby.game.is_none());
+    assert_eq!(lobby.round_count, 2);
+    host.tap("host_state", "Начать игру").await;
+    table.until(|s| s.game.is_some()).await;
+
+    // The pack cannot be swapped under a running game.
+    table.session.load_pack(example_pack());
+    table.session.new_game();
+    let lobby = table.until(|s| s.game.is_none()).await;
+    assert_eq!(lobby.pack_title.as_deref(), Some("Короткий"));
 }
