@@ -129,9 +129,31 @@ impl Media {
     }
 }
 
+/// Part of a pack, so that an editor can jump to it. Indices are zero-based.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Location {
+    pub section: Section,
+    /// Set only for [`Section::Rounds`].
+    pub round: Option<usize>,
+    pub theme: Option<usize>,
+    pub question: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    /// Title, format version and rules.
+    Pack,
+    Rounds,
+    Final,
+    Tiebreak,
+}
+
 /// A content error: where it is and what is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
+    pub at: Location,
+    /// The same location as text for people.
     pub place: String,
     pub message: String,
 }
@@ -171,111 +193,166 @@ impl Pack {
             path.to_path_buf()
         };
         let pack = Self::parse(&std::fs::read_to_string(&file)?)?;
-        let root = file.parent().unwrap_or(Path::new(""));
-        let mut problems = pack.problems();
-        pack.each_question(|place, _, question| {
-            for media in question.files() {
-                if is_local(media) && !root.join(media).is_file() {
-                    problems.push(problem(place, format!("нет файла «{media}»")));
-                }
-            }
-        });
-        into_result(problems)?;
+        into_result(pack.problems_in(file.parent().unwrap_or(Path::new(""))))?;
         Ok(pack)
+    }
+
+    /// Parses a pack without validating its content: an unfinished pack is fine.
+    pub fn parse(source: &str) -> Result<Self, PackError> {
+        serde_saphyr::from_str(source).map_err(|e| PackError::Syntax(e.to_string()))
     }
 
     pub fn to_yaml(&self) -> Result<String, PackError> {
         serde_saphyr::to_string(self).map_err(|e| PackError::Syntax(e.to_string()))
     }
 
-    fn parse(source: &str) -> Result<Self, PackError> {
-        serde_saphyr::from_str(source).map_err(|e| PackError::Syntax(e.to_string()))
+    /// All content errors plus media files missing from the pack folder.
+    pub fn problems_in(&self, folder: &Path) -> Vec<Problem> {
+        let mut out = self.problems();
+        self.each_question(|spot, question| {
+            for media in question.files() {
+                if is_local(media) && !folder.join(media).is_file() {
+                    out.push(spot.problem(format!("нет файла «{media}»")));
+                }
+            }
+        });
+        out
     }
 
     /// All content errors, not just the first one.
     pub fn problems(&self) -> Vec<Problem> {
         let mut out = Vec::new();
         if self.format != FORMAT {
-            out.push(problem(
-                "format",
-                format!("версия {} не поддерживается, нужна {FORMAT}", self.format),
-            ));
+            out.push(Spot::pack("format").problem(format!(
+                "версия {} не поддерживается, нужна {FORMAT}",
+                self.format
+            )));
         }
         if self.title.trim().is_empty() {
-            out.push(problem("title", "пустое название"));
+            out.push(Spot::pack("title").problem("пустое название"));
         }
         self.rule_problems(&mut out);
         if self.rounds.is_empty() {
-            out.push(problem("rounds", "нужен хотя бы один раунд"));
+            out.push(Spot::pack("rounds").problem("нужен хотя бы один раунд"));
         }
         for (index, round) in self.rounds.iter().enumerate() {
-            let place = format!("раунд {}", index + 1);
+            let spot = Spot::round(index);
             if round.name.trim().is_empty() {
-                out.push(problem(&place, "пустое название"));
+                out.push(spot.problem("пустое название"));
             }
             for price in round.prices.iter().flatten() {
                 if *price <= 0 {
-                    out.push(problem(
-                        &place,
-                        format!("цена {price} должна быть больше нуля"),
-                    ));
+                    out.push(spot.problem(format!("цена {price} должна быть больше нуля")));
                 }
             }
-            theme_problems(&place, &round.themes, round.prices.as_deref(), &mut out);
+            theme_problems(&spot, &round.themes, round.prices.as_deref(), &mut out);
         }
         if let Some(last) = &self.final_round {
-            theme_problems("финал", &last.themes, None, &mut out);
+            let spot = Spot::section(Section::Final, "финал");
+            theme_problems(&spot, &last.themes, None, &mut out);
             for (index, theme) in last.themes.iter().enumerate() {
-                let place = theme_place("финал", index, theme);
+                let spot = spot.theme(index, theme);
                 if theme.questions.len() > 1 {
-                    out.push(problem(&place, "в финальной теме должен быть один вопрос"));
+                    out.push(spot.problem("в финальной теме должен быть один вопрос"));
                 }
                 if theme.questions.iter().any(|q| q.price.is_some()) {
-                    out.push(problem(&place, "в финале цен нет, игроки делают ставки"));
+                    out.push(spot.problem("в финале цен нет, игроки делают ставки"));
                 }
             }
         }
         if !self.tiebreak.is_empty() {
-            theme_problems("перестрелка", &self.tiebreak, None, &mut out);
+            let spot = Spot::section(Section::Tiebreak, "перестрелка");
+            theme_problems(&spot, &self.tiebreak, None, &mut out);
         }
-        self.each_question(|place, section, question| {
-            question_problems(place, section, question, &mut out);
-        });
+        self.each_question(|spot, question| question_problems(spot, question, &mut out));
         out
     }
 
     fn rule_problems(&self, out: &mut Vec<Problem>) {
         for (name, value) in self.rules.timers.named() {
             if value.is_some_and(|v| !(0.1..=86_400.0).contains(&v)) {
-                out.push(problem(
-                    &format!("rules.timers.{name}"),
-                    "нужно число секунд от 0.1 до 86400 или null",
-                ));
+                out.push(
+                    Spot::pack(&format!("rules.timers.{name}"))
+                        .problem("нужно число секунд от 0.1 до 86400 или null"),
+                );
             }
         }
         if self.rules.auction_step.is_some_and(|step| step <= 0) {
-            out.push(problem("rules.auction_step", "шаг должен быть больше нуля"));
+            out.push(Spot::pack("rules.auction_step").problem("шаг должен быть больше нуля"));
         }
     }
 
-    fn each_question(&self, mut visit: impl FnMut(&str, Section, &Question)) {
-        let rounds = self
-            .rounds
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (format!("раунд {}", i + 1), Section::Round, &r.themes));
-        let last = self
-            .final_round
-            .iter()
-            .map(|f| ("финал".to_owned(), Section::Final, &f.themes));
-        let tiebreak = [("перестрелка".to_owned(), Section::Tiebreak, &self.tiebreak)];
-        for (place, section, themes) in rounds.chain(last).chain(tiebreak) {
+    fn each_question(&self, mut visit: impl FnMut(&Spot, &Question)) {
+        let rounds = self.rounds.iter().enumerate();
+        let rounds = rounds.map(|(i, round)| (Spot::round(i), &round.themes));
+        let last = self.final_round.iter();
+        let last = last.map(|f| (Spot::section(Section::Final, "финал"), &f.themes));
+        let tiebreak = Spot::section(Section::Tiebreak, "перестрелка");
+        for (spot, themes) in rounds.chain(last).chain([(tiebreak, &self.tiebreak)]) {
             for (t, theme) in themes.iter().enumerate() {
+                let spot = spot.theme(t, theme);
                 for (q, question) in theme.questions.iter().enumerate() {
-                    let place = format!("{}, вопрос {}", theme_place(&place, t, theme), q + 1);
-                    visit(&place, section, question);
+                    visit(&spot.question(q), question);
                 }
             }
+        }
+    }
+}
+
+/// Location being checked, together with its text.
+struct Spot {
+    at: Location,
+    place: String,
+}
+
+impl Spot {
+    fn section(section: Section, place: &str) -> Self {
+        Self {
+            at: Location {
+                section,
+                round: None,
+                theme: None,
+                question: None,
+            },
+            place: place.to_owned(),
+        }
+    }
+
+    fn pack(field: &str) -> Self {
+        Self::section(Section::Pack, field)
+    }
+
+    fn round(index: usize) -> Self {
+        let mut spot = Self::section(Section::Rounds, &format!("раунд {}", index + 1));
+        spot.at.round = Some(index);
+        spot
+    }
+
+    fn theme(&self, index: usize, theme: &Theme) -> Self {
+        Self {
+            at: Location {
+                theme: Some(index),
+                ..self.at
+            },
+            place: format!("{}, тема {} «{}»", self.place, index + 1, theme.name),
+        }
+    }
+
+    fn question(&self, index: usize) -> Self {
+        Self {
+            at: Location {
+                question: Some(index),
+                ..self.at
+            },
+            place: format!("{}, вопрос {}", self.place, index + 1),
+        }
+    }
+
+    fn problem(&self, message: impl Into<String>) -> Problem {
+        Problem {
+            at: self.at,
+            place: self.place.clone(),
+            message: message.into(),
         }
     }
 }
@@ -291,20 +368,6 @@ impl Round {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Section {
-    Round,
-    Final,
-    Tiebreak,
-}
-
-fn problem(place: &str, message: impl Into<String>) -> Problem {
-    Problem {
-        place: place.to_owned(),
-        message: message.into(),
-    }
-}
-
 fn into_result(problems: Vec<Problem>) -> Result<(), PackError> {
     if problems.is_empty() {
         Ok(())
@@ -313,24 +376,20 @@ fn into_result(problems: Vec<Problem>) -> Result<(), PackError> {
     }
 }
 
-fn theme_place(place: &str, index: usize, theme: &Theme) -> String {
-    format!("{place}, тема {} «{}»", index + 1, theme.name)
-}
-
-fn theme_problems(place: &str, themes: &[Theme], prices: Option<&[i64]>, out: &mut Vec<Problem>) {
+fn theme_problems(spot: &Spot, themes: &[Theme], prices: Option<&[i64]>, out: &mut Vec<Problem>) {
     if themes.is_empty() {
-        out.push(problem(place, "нет ни одной темы"));
+        out.push(spot.problem("нет ни одной темы"));
     }
     let mut names = HashSet::new();
     for (index, theme) in themes.iter().enumerate() {
-        let place = theme_place(place, index, theme);
+        let spot = spot.theme(index, theme);
         if theme.name.trim().is_empty() {
-            out.push(problem(&place, "пустое название"));
+            out.push(spot.problem("пустое название"));
         } else if !names.insert(theme.name.trim().to_lowercase()) {
-            out.push(problem(&place, "тема с таким названием уже есть"));
+            out.push(spot.problem("тема с таким названием уже есть"));
         }
         if theme.questions.is_empty() {
-            out.push(problem(&place, "нет вопросов"));
+            out.push(spot.problem("нет вопросов"));
         }
         if let Some(prices) = prices {
             let unpriced = theme
@@ -339,49 +398,37 @@ fn theme_problems(place: &str, themes: &[Theme], prices: Option<&[i64]>, out: &m
                 .skip(prices.len())
                 .any(|q| q.price.is_none());
             if unpriced {
-                out.push(problem(
-                    &place,
-                    format!(
-                        "вопросов {}, а цен в prices только {}",
-                        theme.questions.len(),
-                        prices.len()
-                    ),
-                ));
+                out.push(spot.problem(format!(
+                    "вопросов {}, а цен в prices только {}",
+                    theme.questions.len(),
+                    prices.len()
+                )));
             }
         }
     }
 }
 
-fn question_problems(place: &str, section: Section, q: &Question, out: &mut Vec<Problem>) {
+fn question_problems(spot: &Spot, q: &Question, out: &mut Vec<Problem>) {
     if q.text.trim().is_empty() && q.media.is_empty() {
-        out.push(problem(place, "нужен text или media"));
+        out.push(spot.problem("нет ни текста, ни файла вопроса"));
     }
     if q.answer.trim().is_empty() {
-        out.push(problem(place, "нет ответа (answer)"));
+        out.push(spot.problem("нет ответа"));
     }
     for (name, price) in [("price", q.price), ("cat_price", q.cat_price)] {
         if price.is_some_and(|p| p <= 0) {
-            out.push(problem(place, format!("{name} должна быть больше нуля")));
+            out.push(spot.problem(format!("{name} должна быть больше нуля")));
         }
     }
-    if section != Section::Round && q.kind != QuestionType::Normal {
-        out.push(problem(
-            place,
-            "спецвопросы бывают только в обычных раундах",
-        ));
+    if spot.at.section != Section::Rounds && q.kind != QuestionType::Normal {
+        out.push(spot.problem("спецвопросы бывают только в обычных раундах"));
     }
     if q.kind != QuestionType::Cat && (q.cat_theme.is_some() || q.cat_price.is_some()) {
-        out.push(problem(
-            place,
-            "cat_theme и cat_price работают только с type: cat",
-        ));
+        out.push(spot.problem("cat_theme и cat_price работают только с type: cat"));
     }
     for file in q.files() {
         if !is_local(file) {
-            out.push(problem(
-                place,
-                format!("путь «{file}» должен вести внутрь папки пака"),
-            ));
+            out.push(spot.problem(format!("путь «{file}» должен вести внутрь папки пака")));
         }
     }
 }

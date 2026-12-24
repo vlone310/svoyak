@@ -1,4 +1,4 @@
-use svoyak_core::{Pack, PackError, QuestionType};
+use svoyak_core::{Pack, PackError, QuestionType, Section};
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/example");
 
@@ -72,8 +72,8 @@ final:
         "rules.auction_step: шаг должен быть больше нуля",
         "раунд 1: цена -5 должна быть больше нуля",
         "раунд 1, тема 1 «А»: вопросов 4, а цен в prices только 2",
-        "раунд 1, тема 1 «А», вопрос 1: нет ответа (answer)",
-        "раунд 1, тема 1 «А», вопрос 2: нужен text или media",
+        "раунд 1, тема 1 «А», вопрос 1: нет ответа",
+        "раунд 1, тема 1 «А», вопрос 2: нет ни текста, ни файла вопроса",
         "раунд 1, тема 1 «А», вопрос 3: cat_theme и cat_price работают только с type: cat",
         "раунд 1, тема 1 «А», вопрос 4: путь «../secret.png» должен вести внутрь папки пака",
         "раунд 1, тема 2 «а»: тема с таким названием уже есть",
@@ -148,4 +148,19 @@ fn loads_a_file_directly_and_reports_a_missing_one() {
     assert!(Pack::load(format!("{EXAMPLE}/pack.yaml")).is_ok());
     let missing = Pack::load(format!("{EXAMPLE}/nothing.yaml"));
     assert!(matches!(missing, Err(PackError::Io(_))));
+}
+
+#[test]
+fn unfinished_pack_opens_with_problems_that_point_to_their_place() {
+    let source =
+        "format: 1\ntitle: Т\nrounds: [{name: Р, themes: [{name: А, questions: [{text: в}]}]}]\n";
+    let pack = Pack::parse(source).unwrap();
+    let problems = pack.problems();
+    assert_eq!(problems.len(), 1);
+    let at = problems[0].at;
+    assert_eq!(at.section, Section::Rounds);
+    assert_eq!(
+        (at.round, at.theme, at.question),
+        (Some(0), Some(0), Some(0))
+    );
 }

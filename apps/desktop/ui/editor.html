@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <title>Редактор пака</title>
+    <link rel="stylesheet" href="editor.css" />
+    <script src="editor.js" type="module"></script>
+  </head>
+  <body>
+    <header id="bar">
+      <h1 id="title"></h1>
+      <span id="status" role="status"></span>
+      <button id="problems" type="button"></button>
+      <button id="done" type="button" class="primary">Готово</button>
+    </header>
+    <nav id="sections" aria-label="Разделы пака"></nav>
+    <main id="main"></main>
+    <aside id="panel" aria-label="Вопрос" hidden></aside>
+    <div id="toast" role="alert" hidden></div>
+  </body>
+</html>

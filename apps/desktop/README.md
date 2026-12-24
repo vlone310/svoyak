@@ -68,6 +68,7 @@ node e2e/play.mjs app.log screenshots
 
 - `ui/`: окно на HTML, CSS и JavaScript без сборщика. Рисует состояние партии, правил не знает.
 - `src-tauri/src/lib.rs`: запускает комнату и партию, пересылает их состояние в окно.
+- `ui/editor.*` и `src-tauri/src/editor.rs`: редактор паков, проверяется тестом `e2e/editor.mjs`.
 - `src-tauri/src/library.rs`: паки в папке данных приложения и импорт `.siq`.
 
 Партию ведёт крейт `svoyak-session`, телефоны обслуживает `svoyak-room`. Табло видят все, поэтому

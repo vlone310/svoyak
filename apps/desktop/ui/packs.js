@@ -38,6 +38,11 @@ function render(packs) {
       {},
       el("button", {
         className: "quiet",
+        textContent: "Создать пак",
+        onclick: () => (location.href = "editor.html"),
+      }),
+      el("button", {
+        className: "quiet",
         disabled: importing,
         textContent: importing ? "Импортируем…" : "Импортировать пак SIGame",
         onclick: importSiq,
@@ -61,6 +66,13 @@ function packRow(pack) {
     "li",
     { className: pack.error ? "pack broken" : "pack" },
     el("div", {}, text("h3", "", pack.title), text("p", "about", pack.error ?? about.join(" · "))),
+    pack.editable
+      ? el("button", {
+          className: "quiet edit",
+          textContent: "Изменить",
+          onclick: () => (location.href = `editor.html?pack=${encodeURIComponent(pack.id)}`),
+        })
+      : null,
     pack.error
       ? null
       : el("button", {
