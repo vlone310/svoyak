@@ -15,3 +15,11 @@
 - `docs/pack-format.md`: как написать свой пак.
 
 Тесты: `cargo test --workspace`.
+
+## Паки SIGame
+
+```sh
+cargo run -p svoyak-siq --example import_siq -- пак.siq packs
+```
+
+Команда создаёт в `packs` новую папку с паком и перечисляет всё, что не перенеслось точно.
