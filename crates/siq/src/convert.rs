@@ -566,8 +566,7 @@ impl<R: Read + Seek> Converter<'_, R> {
         let nearest = |list: fn(&Info) -> &Vec<String>| {
             levels()
                 .map(list)
-                .filter(|list| !list.is_empty())
-                .next_back()
+                .rfind(|list| !list.is_empty())
                 .map(|list| list.join("; "))
         };
         notes.extend(nearest(|info| &info.authors).map(|authors| format!("Автор: {authors}")));

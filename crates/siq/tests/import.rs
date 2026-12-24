@@ -306,13 +306,11 @@ fn finals_are_moved_to_the_end() {
 
 #[test]
 fn hostile_names_stay_inside_the_packs_folder() {
-    let xml = format!(
-        r#"<package name="../../etc/пак" version="5"><rounds><round name="1"><themes>
+    let xml = r#"<package name="../../etc/пак" version="5"><rounds><round name="1"><themes>
         <theme name="Т"><questions><question price="1"><params>
         <param name="question" type="content"><item type="image" isRef="True">../../evil.png</item></param>
         <param name="answer" type="content"><item type="image" isRef="True">evil.png</item></param>
-        </params></question></questions></theme></themes></round></rounds></package>"#
-    );
+        </params></question></questions></theme></themes></round></rounds></package>"#;
     let (temp, result) = run(&[
         ("content.xml", xml.as_bytes()),
         ("Images/../../evil.png", b"evil"),
