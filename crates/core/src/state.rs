@@ -1,10 +1,10 @@
-//! Состояние партии. Всё, что лежит в [`GameState`], можно показывать всем.
+//! Game state. Everything inside [`GameState`] is safe to show to everyone.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{HostCommand, Media, QuestionType};
 
-/// Номер игрока; его назначает тот, кто создаёт партию.
+/// Player number, assigned by whoever creates the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PlayerId(pub u32);
@@ -14,12 +14,12 @@ pub struct GameState {
     pub title: String,
     pub players: Vec<PlayerState>,
     pub round: RoundInfo,
-    /// Табло текущего раунда; в финале пустое.
+    /// Board of the current round; empty in the final.
     pub board: Vec<BoardTheme>,
-    /// Кто выбирает вопрос сейчас или выбрал текущий.
+    /// Who is picking a question now or picked the current one.
     pub chooser: PlayerId,
     pub phase: Phase,
-    /// Таймер текущей фазы. Стоит на нуле, если время вышло, а решает ведущий.
+    /// Timer of the current phase. Stays at zero when time is up but the host decides.
     pub timer: Option<Timer>,
     pub round_timer: Option<Timer>,
     pub paused: bool,
@@ -30,15 +30,15 @@ pub struct PlayerState {
     pub id: PlayerId,
     pub name: String,
     pub score: i64,
-    /// Участвует ли в текущем раунде: в финал и перестрелку проходят не все.
+    /// Whether the player takes part in this round: not everyone reaches the final or a tiebreak.
     pub active: bool,
-    /// Сколько ещё заблокирована кнопка после фальстарта.
+    /// How long the button stays locked after a false start.
     pub locked_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoundInfo {
-    /// Номер среди всех раундов партии, с нуля.
+    /// Zero-based index among all rounds of the game.
     pub index: usize,
     pub name: String,
     pub kind: RoundKind,
@@ -78,7 +78,7 @@ pub enum Phase {
     Choosing {
         player: PlayerId,
     },
-    /// Кот в мешке: `from` решает, кому его отдать.
+    /// Cat in the bag: `from` decides who gets it.
     CatRecipient {
         from: PlayerId,
         theme: String,
@@ -90,24 +90,26 @@ pub enum Phase {
         options: Vec<i64>,
     },
     Auction(Auction),
-    /// Вопрос на экране, кнопки закрыты. Если `answerer` задан, отвечает только он.
+    /// The question is on screen, buttons are closed. If `answerer` is set, only they answer.
     Reading {
         question: QuestionView,
         answerer: Option<PlayerId>,
     },
     Buzzing {
         question: QuestionView,
-        /// Кто уже ответил неверно.
+        /// Who has already answered wrong.
         attempted: Vec<PlayerId>,
     },
     Answering {
         question: QuestionView,
         player: PlayerId,
-        /// Ответ текстом, если игрок его прислал.
+        /// Typed answer, if the player sent one.
         given: Option<String>,
+        /// Who has already answered wrong.
+        attempted: Vec<PlayerId>,
         queue: Vec<PlayerId>,
     },
-    /// Правильный ответ открыт всем.
+    /// The right answer is shown to everyone.
     Reveal {
         question: QuestionView,
         answer: String,
@@ -127,7 +129,7 @@ pub enum Phase {
         question: QuestionView,
         waiting: Vec<PlayerId>,
     },
-    /// Ведущий оценивает ответы финалистов по одному.
+    /// The host judges the finalists' answers one by one.
     FinalJudging {
         question: QuestionView,
         player: PlayerId,
@@ -141,24 +143,24 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Auction {
     pub theme: String,
-    /// Чей ход.
+    /// Whose turn it is.
     pub turn: PlayerId,
     pub leader: Option<PlayerId>,
     pub high_bid: i64,
     pub all_in: bool,
-    /// Наименьшая ставка числом; `None`, если остаётся только ва-банк.
+    /// Lowest numeric bid; `None` if only going all in is left.
     pub min_bid: Option<i64>,
     pub step: i64,
     pub can_pass: bool,
     pub can_all_in: bool,
-    /// Кто выбыл из торгов.
+    /// Who is out of the auction.
     pub out: Vec<PlayerId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionView {
     pub theme: String,
-    /// Сколько очков разыгрывается; в финале у каждого своя ставка.
+    /// Points at stake; in the final everyone has their own bet.
     pub price: Option<i64>,
     pub kind: QuestionType,
     pub text: String,
@@ -170,7 +172,7 @@ pub struct Attempt {
     pub player: PlayerId,
     pub correct: bool,
     pub stake: i64,
-    /// На сколько изменился счёт.
+    /// How much the score changed.
     pub delta: i64,
     pub given: Option<String>,
 }
@@ -181,15 +183,15 @@ pub struct FinalTheme {
     pub removed: bool,
 }
 
-/// Состояние для экрана ведущего: общее плюс то, что игрокам видеть нельзя.
+/// State for the host's screen: the public part plus what players must not see.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
     pub game: GameState,
-    /// Известен с момента выбора вопроса.
+    /// Known from the moment the question is picked.
     pub answer: Option<AnswerKey>,
     pub final_sheets: Vec<FinalSheet>,
-    /// Команды, которые сейчас сработают; их можно отправить как есть.
-    /// `SetScore` и `SetChooser` сюда не входят: им нужен выбор ведущего.
+    /// Commands that will work right now; they can be sent as is.
+    /// `SetScore` and `SetChooser` are not listed: they need the host's input.
     pub actions: Vec<HostCommand>,
 }
 

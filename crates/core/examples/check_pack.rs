@@ -1,4 +1,4 @@
-//! Проверка пака: `cargo run -p svoyak-core --example check_pack -- путь/к/паку`
+//! Validates a pack: `cargo run -p svoyak-core --example check_pack -- path/to/pack`
 
 use std::process::ExitCode;
 

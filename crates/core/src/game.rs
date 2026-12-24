@@ -9,37 +9,37 @@ use crate::{
 
 type Done = Result<(), CommandError>;
 
-/// Партия. Не знает о часах и сети: время передают в [`Game::advance`].
+/// A game. Knows nothing about clocks or networking: time is passed to [`Game::advance`].
 pub struct Game {
     pack: Pack,
     judge: Box<dyn Judge>,
     state: GameState,
-    /// Темы текущего раунда вместе с ответами.
+    /// Themes of the current round, answers included.
     themes: Vec<Theme>,
     current: Option<Current>,
     auction_order: Vec<PlayerId>,
-    /// Финалисты от отстающего к лидеру.
+    /// Finalists from the lowest score to the highest.
     finalists: Vec<PlayerId>,
     sheets: Vec<FinalSheet>,
-    /// Сколько финалистов уже получили оценку.
+    /// How many finalists have been judged.
     judged: usize,
     tiebreaks_played: usize,
     events: Vec<Event>,
 }
 
-/// Разыгрываемый вопрос.
+/// The question being played.
 struct Current {
     question: Question,
     view: QuestionView,
     stake: i64,
-    /// Единственный, кто может отвечать: у кота в мешке и аукциона.
+    /// The only player allowed to answer: set for the cat in the bag and the auction.
     answerer: Option<PlayerId>,
     attempts: Vec<Attempt>,
 }
 
 impl Game {
-    /// Начинает партию с судейством ведущего. Правила берутся из `pack.rules`,
-    /// их можно изменить до вызова.
+    /// Starts a game judged by the host. Rules come from `pack.rules`
+    /// and may be changed before the call.
     pub fn new(pack: Pack, players: Vec<(PlayerId, String)>) -> Result<Self, CommandError> {
         Self::with_judge(pack, players, Box::new(HostJudge))
     }
@@ -101,12 +101,12 @@ impl Game {
         Ok(game)
     }
 
-    /// Состояние, которое можно показывать всем.
+    /// State that is safe to show to everyone.
     pub fn state(&self) -> &GameState {
         &self.state
     }
 
-    /// Состояние для ведущего, с правильным ответом и тайными ставками.
+    /// State for the host, with the right answer and secret bets.
     pub fn host_state(&self) -> HostState {
         HostState {
             game: self.state.clone(),
@@ -162,7 +162,7 @@ impl Game {
         &self.pack.rules
     }
 
-    /// Команда игрока. При ошибке состояние не меняется.
+    /// Player command. On error the state does not change.
     pub fn player(
         &mut self,
         player: PlayerId,
@@ -187,7 +187,7 @@ impl Game {
         Ok(std::mem::take(&mut self.events))
     }
 
-    /// Команда ведущего. При ошибке состояние не меняется.
+    /// Host command. On error the state does not change.
     pub fn host(&mut self, command: HostCommand) -> Result<Vec<Event>, CommandError> {
         let needs_running = matches!(
             command,
@@ -228,13 +228,13 @@ impl Game {
         Ok(std::mem::take(&mut self.events))
     }
 
-    /// Сообщает, сколько времени прошло с прошлого вызова.
+    /// Tells the game how much time has passed since the last call.
     pub fn advance(&mut self, elapsed: Duration) -> Vec<Event> {
         let mut left = elapsed.as_millis() as u64;
         while left > 0 && !self.state.paused && !matches!(self.state.phase, Phase::GameOver { .. })
         {
-            // Идём до ближайшего срабатывания, чтобы один длинный вызов
-            // давал то же самое, что много коротких.
+            // Go to the nearest timeout, so that one long call
+            // gives the same result as many short ones.
             let running = |timer: &Option<Timer>| {
                 timer
                     .map(|t| t.remaining_ms)
@@ -268,8 +268,8 @@ impl Game {
         std::mem::take(&mut self.events)
     }
 
-    /// Что происходит, когда таймер фазы вышел. У игрока, который не сделал ход,
-    /// ход выбирается самый скромный.
+    /// What happens when the phase timer runs out. A player who made no move
+    /// gets the most modest one.
     fn expire(&mut self) {
         match &self.state.phase {
             Phase::RoundIntro => self.begin_round(),
@@ -334,7 +334,7 @@ impl Game {
         }
     }
 
-    // ---- Раунды ----
+    // ---- Rounds ----
 
     fn start_round(&mut self, index: usize) {
         let round = &self.pack.rounds[index];
@@ -418,7 +418,7 @@ impl Game {
         self.enter(Phase::RoundIntro, self.pack.rules.timers.intro);
     }
 
-    /// Заставка закончилась.
+    /// The round intro is over.
     fn begin_round(&mut self) {
         if self.state.round.kind != RoundKind::Final {
             self.state.round_timer = self.pack.rules.timers.round.map(timer);
@@ -458,7 +458,7 @@ impl Game {
         }
     }
 
-    /// Определяет победителя среди тех, кто дошёл до последнего раунда.
+    /// Picks the winner among those who reached the last round.
     fn finish(&mut self) {
         let contenders = self.by_score();
         let best = contenders.iter().map(|p| self.score(*p)).max();
@@ -483,7 +483,7 @@ impl Game {
         {
             return Err(CommandError::WrongPhase);
         }
-        // Показанный вопрос уже сыгран, а незаконченный отменяется.
+        // A revealed question is already played, an unfinished one is undone.
         if !matches!(self.state.phase, Phase::Reveal { .. }) {
             self.refund();
         }
@@ -492,7 +492,7 @@ impl Game {
         Ok(())
     }
 
-    // ---- Выбор вопроса ----
+    // ---- Picking a question ----
 
     fn enter_choosing(&mut self) {
         let player = self.state.chooser;
@@ -573,7 +573,7 @@ impl Game {
         });
     }
 
-    // ---- Кот в мешке ----
+    // ---- Cat in the bag ----
 
     fn give_cat(&mut self, player: PlayerId, to: PlayerId) -> Done {
         let Phase::CatRecipient {
@@ -638,7 +638,7 @@ impl Game {
         Ok(())
     }
 
-    /// Вопрос разыгрывает один игрок, без кнопки.
+    /// One player plays the question, without the button.
     fn play_alone(&mut self, player: PlayerId, stake: i64) {
         let current = self.current_mut();
         current.stake = stake;
@@ -647,7 +647,7 @@ impl Game {
         self.show_question();
     }
 
-    // ---- Аукцион ----
+    // ---- Auction ----
 
     fn start_auction(&mut self, opener: PlayerId, theme: String, nominal: i64) {
         self.auction_order = vec![opener];
@@ -669,7 +669,7 @@ impl Game {
             can_all_in: true,
             out: Vec::new(),
         };
-        // Кому не хватает на повышение, тот играет по номиналу.
+        // A player who cannot raise plays at the nominal price.
         if self.score(opener) <= nominal {
             self.apply_bid(auction, Bid::Amount(nominal));
         } else {
@@ -748,7 +748,7 @@ impl Game {
         }
     }
 
-    // ---- Вопрос и кнопка ----
+    // ---- Question and button ----
 
     fn show_question(&mut self) {
         let current = self.current();
@@ -778,7 +778,7 @@ impl Game {
         let current = self.current();
         let phase = Phase::Buzzing {
             question: current.view.clone(),
-            attempted: current.attempts.iter().map(|a| a.player).collect(),
+            attempted: self.attempted(),
         };
         self.events.push(Event::ButtonsOpened);
         self.enter(phase, self.pack.rules.timers.buzz);
@@ -833,16 +833,21 @@ impl Game {
         }
     }
 
-    // ---- Ответ и судейство ----
+    // ---- Answer and judging ----
 
     fn start_answer(&mut self, player: PlayerId, queue: Vec<PlayerId>) {
         let phase = Phase::Answering {
             question: self.current().view.clone(),
             player,
             given: None,
+            attempted: self.attempted(),
             queue,
         };
         self.enter(phase, self.pack.rules.timers.answer);
+    }
+
+    fn attempted(&self) -> Vec<PlayerId> {
+        self.current().attempts.iter().map(|a| a.player).collect()
     }
 
     fn answer(&mut self, player: PlayerId, text: String) -> Done {
@@ -941,7 +946,7 @@ impl Game {
         self.add_score(player, delta);
     }
 
-    /// Поставленное самим игроком теряется всегда, цена вопроса по правилам партии.
+    /// A player's own bet is always lost, the question price depends on the rules.
     fn delta(&self, correct: bool, stake: i64) -> i64 {
         let own_bet = self.state.round.kind == RoundKind::Final
             || self.current().question.kind == QuestionType::Auction;
@@ -986,7 +991,7 @@ impl Game {
         }
     }
 
-    // ---- Поправки ведущего ----
+    // ---- Host corrections ----
 
     fn rejudge(&mut self, attempt: usize, correct: bool) -> Done {
         if !matches!(self.state.phase, Phase::Reveal { .. }) {
@@ -1051,7 +1056,7 @@ impl Game {
         if !self.state.players.iter().any(|p| p.id == player) {
             return Err(CommandError::UnknownPlayer);
         }
-        // От счёта зависят уже сделанные ставки и состав финала.
+        // Bets already made and the list of finalists depend on the score.
         let bets_depend = match self.state.phase {
             Phase::Auction(_) | Phase::GameOver { .. } => true,
             Phase::Reveal { .. } => false,
@@ -1064,7 +1069,7 @@ impl Game {
         Ok(())
     }
 
-    // ---- Финал ----
+    // ---- Final ----
 
     fn remove_final_theme(&mut self, player: PlayerId, theme: usize) -> Done {
         let Phase::FinalThemes {
@@ -1103,7 +1108,7 @@ impl Game {
     }
 
     fn start_final_bets(&mut self, theme: usize) {
-        // Остаётся только выбранная тема, она и будет разыграна.
+        // Only the chosen theme is left, and it will be played.
         self.themes = vec![self.themes[theme].clone()];
         self.sheets = self
             .finalists
@@ -1152,7 +1157,7 @@ impl Game {
         self.show_question();
     }
 
-    /// Открывает ответы от отстающего к лидеру.
+    /// Opens the answers from the lowest score to the highest.
     fn judge_next_finalist(&mut self) {
         while let Some(sheet) = self.sheets.get(self.judged) {
             let player = sheet.player;
@@ -1188,27 +1193,27 @@ impl Game {
         self.record_attempt(player, correct, sheet.bet.unwrap_or(1), sheet.answer);
     }
 
-    // ---- Мелочи ----
+    // ---- Helpers ----
 
     fn enter(&mut self, phase: Phase, seconds: Option<f64>) {
         self.state.phase = phase;
         self.state.timer = seconds.map(timer);
     }
 
-    /// Эти фазы наступают только после `set_current`.
+    /// These phases only start after `set_current`.
     fn current(&self) -> &Current {
-        self.current.as_ref().expect("вопрос разыгрывается")
+        self.current.as_ref().expect("a question is being played")
     }
 
     fn current_mut(&mut self) -> &mut Current {
-        self.current.as_mut().expect("вопрос разыгрывается")
+        self.current.as_mut().expect("a question is being played")
     }
 
     fn sheet(&mut self, player: PlayerId) -> &mut FinalSheet {
         self.sheets
             .iter_mut()
             .find(|s| s.player == player)
-            .expect("игрок в финале")
+            .expect("player is in the final")
     }
 
     fn index(&self, player: PlayerId) -> usize {
@@ -1216,7 +1221,7 @@ impl Game {
             .players
             .iter()
             .position(|p| p.id == player)
-            .expect("игрок есть в партии")
+            .expect("player is in the game")
     }
 
     fn score(&self, player: PlayerId) -> i64 {
@@ -1242,7 +1247,7 @@ impl Game {
         self.state.players.iter().filter(|p| p.active).map(|p| p.id)
     }
 
-    /// Участники раунда от отстающего к лидеру; при равенстве в порядке мест.
+    /// Players of the round from the lowest score to the highest; ties keep seat order.
     fn by_score(&self) -> Vec<PlayerId> {
         let mut players: Vec<PlayerId> = self.active().collect();
         players.sort_by_key(|p| self.score(*p));

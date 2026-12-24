@@ -2,18 +2,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::{PlayerId, QuestionType};
 
-/// Что может сделать игрок. Кто именно, передаётся в [`Game::player`](crate::Game::player).
+/// What a player can do. Who acts is passed to [`Game::player`](crate::Game::player).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PlayerCommand {
-    /// Выбрать вопрос; номера темы и вопроса с нуля.
+    /// Pick a question; theme and question indices are zero-based.
     Choose {
         theme: usize,
         question: usize,
     },
-    /// Нажать кнопку.
+    /// Press the button.
     Buzz,
-    /// Отдать кота в мешке.
+    /// Hand over the cat in the bag.
     GiveCat {
         to: PlayerId,
     },
@@ -23,7 +23,7 @@ pub enum PlayerCommand {
     Bid {
         bid: Bid,
     },
-    /// Ответ текстом: обязателен в финале, в раундах можно отвечать вслух.
+    /// Typed answer: required in the final, optional in rounds, where players may speak.
     Answer {
         text: String,
     },
@@ -43,25 +43,25 @@ pub enum Bid {
     Pass,
 }
 
-/// Что может сделать ведущий. За игрока он ходит через [`Game::player`](crate::Game::player).
+/// What the host can do. To act for a player, the host uses [`Game::player`](crate::Game::player).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostCommand {
-    /// Идти дальше: закончить заставку, открыть кнопки после чтения,
-    /// закрыть вопрос без ответа или убрать показанный ответ.
+    /// Move on: end the round intro, open the buttons after reading,
+    /// close an unanswered question or dismiss the revealed answer.
     Continue,
-    /// Засчитать или не засчитать ответ.
+    /// Accept or reject the answer.
     Judge {
         correct: bool,
     },
-    /// Исправить своё решение, пока открыт правильный ответ.
+    /// Correct an earlier verdict while the right answer is on screen.
     Rejudge {
         attempt: usize,
         correct: bool,
     },
-    /// Снять вопрос; очки за него возвращаются.
+    /// Drop the question and undo the points it changed.
     CancelQuestion,
-    /// Назначить, кто выбирает вопрос.
+    /// Set who picks the next question.
     SetChooser {
         player: PlayerId,
     },
@@ -69,13 +69,13 @@ pub enum HostCommand {
         player: PlayerId,
         score: i64,
     },
-    /// Закончить раунд досрочно.
+    /// End the round early.
     EndRound,
     Pause,
     Resume,
 }
 
-/// Что произошло. Подходит для звуков и анимаций; секретов в событиях нет.
+/// What happened. Meant for sounds and animations; events never carry secrets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -110,7 +110,7 @@ pub enum Event {
     Queued {
         player: PlayerId,
     },
-    /// Время на ответ вышло, решает ведущий.
+    /// Answer time is up, the host decides.
     TimeUp {
         player: PlayerId,
     },

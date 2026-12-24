@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::Rules;
 
-/// Версия формата, которую понимает эта сборка.
+/// Format version this build understands.
 const FORMAT: u32 = 1;
 
-/// Пак вопросов. Описание формата: `docs/pack-format.md`.
+/// Question pack. The format is described in `docs/pack-format.md`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pack {
@@ -24,7 +24,7 @@ pub struct Pack {
     pub rounds: Vec<Round>,
     #[serde(default, rename = "final", skip_serializing_if = "Option::is_none")]
     pub final_round: Option<Final>,
-    /// Темы для перестрелки при равном счёте лидеров, по одной на перестрелку.
+    /// Themes for tiebreaks between tied leaders, one per tiebreak.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tiebreak: Vec<Theme>,
 }
@@ -33,8 +33,8 @@ pub struct Pack {
 #[serde(deny_unknown_fields)]
 pub struct Round {
     pub name: String,
-    /// Цены вопросов по порядку. Если не заданы: 100, 200, 300… в первом раунде,
-    /// 200, 400, 600… во втором и так далее.
+    /// Question prices in order. Defaults to 100, 200, 300… in the first round,
+    /// 200, 400, 600… in the second and so on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prices: Option<Vec<i64>>,
     pub themes: Vec<Theme>,
@@ -52,7 +52,7 @@ pub struct Theme {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Final {
-    /// В финальной теме ровно один вопрос.
+    /// A final theme has exactly one question.
     pub themes: Vec<Theme>,
 }
 
@@ -64,27 +64,27 @@ pub struct Question {
     #[serde(skip_serializing_if = "Media::is_empty")]
     pub media: Media,
     pub answer: String,
-    /// Другие ответы, которые можно засчитать.
+    /// Other answers that may be accepted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub accept: Vec<String>,
-    /// Пояснение к ответу, его видят все.
+    /// Note on the answer, shown to everyone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
-    /// Что показать вместе с ответом.
+    /// What to show along with the answer.
     #[serde(skip_serializing_if = "Media::is_empty")]
     pub answer_media: Media,
-    /// Подсказка, которую видит только ведущий.
+    /// Hint only the host can see.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_note: Option<String>,
-    /// Своя цена вместо цены из `prices`.
+    /// Own price instead of the one from `prices`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price: Option<i64>,
     #[serde(rename = "type")]
     pub kind: QuestionType,
-    /// Тема кота в мешке, если она отличается от темы на табло.
+    /// Theme of the cat in the bag, if it differs from the one on the board.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cat_theme: Option<String>,
-    /// Цена кота в мешке. Без неё игрок выбирает наименьшую или наибольшую в раунде.
+    /// Price of the cat in the bag. Without it the player picks the round's lowest or highest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cat_price: Option<i64>,
 }
@@ -94,12 +94,12 @@ pub struct Question {
 pub enum QuestionType {
     #[default]
     Normal,
-    /// Кот в мешке.
+    /// Cat in the bag.
     Cat,
     Auction,
 }
 
-/// Пути к файлам относительно папки пака.
+/// File paths relative to the pack folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Media {
@@ -129,7 +129,7 @@ impl Media {
     }
 }
 
-/// Ошибка в содержании пака: где она и что не так.
+/// A content error: where it is and what is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
     pub place: String,
@@ -146,7 +146,7 @@ impl fmt::Display for Problem {
 pub enum PackError {
     #[error("не удалось прочитать пак: {0}")]
     Io(#[from] std::io::Error),
-    /// Неверный YAML, лишнее или пропущенное поле; текст содержит строку и столбец.
+    /// Invalid YAML, an unknown or a missing field; the text includes line and column.
     #[error("ошибка в разметке пака: {0}")]
     Syntax(String),
     #[error("в паке есть ошибки:\n{}", .0.iter().map(|p| format!("  {p}")).collect::<Vec<_>>().join("\n"))]
@@ -154,15 +154,15 @@ pub enum PackError {
 }
 
 impl Pack {
-    /// Разбирает и проверяет пак. Наличие файлов медиа здесь не проверяется.
+    /// Parses and validates a pack. Does not check that media files exist.
     pub fn from_yaml(source: &str) -> Result<Self, PackError> {
         let pack = Self::parse(source)?;
         into_result(pack.problems())?;
         Ok(pack)
     }
 
-    /// Загружает пак из файла или из папки с `pack.yaml` и проверяет,
-    /// что все файлы медиа лежат рядом с ним.
+    /// Loads a pack from a file or from a folder with `pack.yaml` and checks
+    /// that all its media files are in place.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, PackError> {
         let path = path.as_ref();
         let file = if path.is_dir() {
@@ -192,7 +192,7 @@ impl Pack {
         serde_saphyr::from_str(source).map_err(|e| PackError::Syntax(e.to_string()))
     }
 
-    /// Все ошибки в содержании пака, а не только первая.
+    /// All content errors, not just the first one.
     pub fn problems(&self) -> Vec<Problem> {
         let mut out = Vec::new();
         if self.format != FORMAT {
@@ -281,7 +281,7 @@ impl Pack {
 }
 
 impl Round {
-    /// Цена вопроса с учётом `prices`, собственной цены и номера раунда (с нуля).
+    /// Question price, given `prices`, its own price and the zero-based round index.
     pub fn price(&self, round_index: usize, theme: usize, question: usize) -> i64 {
         let default = || 100 * (round_index as i64 + 1) * (question as i64 + 1);
         self.themes[theme].questions[question]
@@ -386,7 +386,7 @@ fn question_problems(place: &str, section: Section, q: &Question, out: &mut Vec<
     }
 }
 
-/// Пак могут прислать чужие люди, поэтому медиа не должно выходить из его папки.
+/// Packs may come from strangers, so media must not escape the pack folder.
 fn is_local(file: &str) -> bool {
     !file.is_empty()
         && !file.contains(['\\', ':'])
