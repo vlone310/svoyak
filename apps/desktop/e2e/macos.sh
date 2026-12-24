@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the app from a .dmg on a clean Mac and plays a whole game on it.
+# Installs the app from a .dmg on a clean Mac, makes a pack and plays a whole game.
 # Usage: apps/desktop/e2e/macos.sh <file.dmg>
 set -eu
 e2e=$(dirname "$0")
@@ -16,6 +16,18 @@ npx --prefix "$e2e" playwright install webkit
 
 /Applications/Svoyak.app/Contents/MacOS/svoyak-desktop > app.log 2>&1 &
 sleep 5
+
+# Make a pack in the editor and check what it has saved.
+picture="$(cd "$e2e" && pwd)/pack/media/sunset.jpg"
+mkdir -p screenshots
+osascript -l JavaScript "$e2e/editor-macos.js" "$picture" || {
+  screencapture -x screenshots/editor-failed.png
+  exit 1
+}
+grep "Пак с Mac" "$data/packs/Пак с Mac/pack.yaml"
+grep "Что на картинке?" "$data/packs/Пак с Mac/pack.yaml"
+cmp "$picture" "$data/packs/Пак с Mac/sunset.jpg"
+
 SCREENSHOT='screencapture -x "$FILE"' node "$e2e/play.mjs" app.log screenshots
 pgrep -x svoyak-desktop
 
