@@ -1,4 +1,4 @@
-use svoyak_core::{Pack, PackError, QuestionType};
+use svoyak_core::{Pack, PackError, QuestionType, Section};
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/example");
 
@@ -148,4 +148,19 @@ fn loads_a_file_directly_and_reports_a_missing_one() {
     assert!(Pack::load(format!("{EXAMPLE}/pack.yaml")).is_ok());
     let missing = Pack::load(format!("{EXAMPLE}/nothing.yaml"));
     assert!(matches!(missing, Err(PackError::Io(_))));
+}
+
+#[test]
+fn unfinished_pack_opens_with_problems_that_point_to_their_place() {
+    let source =
+        "format: 1\ntitle: Т\nrounds: [{name: Р, themes: [{name: А, questions: [{text: в}]}]}]\n";
+    let pack = Pack::parse(source).unwrap();
+    let problems = pack.problems();
+    assert_eq!(problems.len(), 1);
+    let at = problems[0].at;
+    assert_eq!(at.section, Section::Rounds);
+    assert_eq!(
+        (at.round, at.theme, at.question),
+        (Some(0), Some(0), Some(0))
+    );
 }

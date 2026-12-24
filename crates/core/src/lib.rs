@@ -17,6 +17,8 @@ mod state;
 pub use command::{Bid, CommandError, Event, HostCommand, PlayerCommand};
 pub use game::Game;
 pub use judge::{HostJudge, Judge, Ruling};
-pub use pack::{Final, Media, Pack, PackError, Problem, Question, QuestionType, Round, Theme};
+pub use pack::{
+    Final, Location, Media, Pack, PackError, Problem, Question, QuestionType, Round, Section, Theme,
+};
 pub use rules::{RoundStarter, Rules, Timers};
 pub use state::*;
