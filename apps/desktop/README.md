@@ -54,7 +54,7 @@ cargo test
 
 `e2e/play.mjs` подключает к запущенному приложению ведущего и трёх игроков в браузерах размером с телефон
 и доигрывает партию до финала. Та же проверка идёт на macOS в GitHub Actions, снимки экрана лежат в
-артефакте `macos-screenshots`.
+артефактах `screenshots-*`.
 
 ```sh
 npm install --prefix e2e --no-save playwright && npx --prefix e2e playwright install webkit

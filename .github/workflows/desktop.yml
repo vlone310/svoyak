@@ -18,8 +18,9 @@ env:
   BUNDLE: target/universal-apple-darwin/release/bundle
 
 jobs:
-  macos:
-    runs-on: macos-latest
+  build:
+    # Intel runners are easier to get; the app is built for both architectures anyway.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -38,33 +39,33 @@ jobs:
           name: svoyak-macos
           path: ${{ env.BUNDLE }}/dmg/*.dmg
           if-no-files-found: error
+
+  play:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: svoyak-macos
       - name: Play a whole game on the installed app
-        env:
-          SCREENSHOT: screencapture -x "$FILE"
-        run: |
-          hdiutil attach "$BUNDLE"/dmg/*.dmg -mountpoint /tmp/svoyak -nobrowse
-          cp -R /tmp/svoyak/Svoyak.app /Applications/
-          data="$HOME/Library/Application Support/io.github.vlone310.svoyak"
-          mkdir -p "$data/packs"
-          cp -R apps/desktop/e2e/pack "$data/packs/e2e"
-          printf e2e > "$data/last-pack"
-          npm install --prefix apps/desktop/e2e --no-save playwright@1
-          npx --prefix apps/desktop/e2e playwright install webkit
-          /Applications/Svoyak.app/Contents/MacOS/svoyak-desktop > app.log 2>&1 &
-          sleep 5
-          node apps/desktop/e2e/play.mjs app.log screenshots
-          pgrep -x svoyak-desktop
+        run: apps/desktop/e2e/macos.sh ./*.dmg
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-screenshots
+          name: screenshots-${{ matrix.os }}
           path: |
             screenshots
             app.log
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: macos
+    needs: play
     runs-on: ubuntu-latest
     permissions:
       contents: write
