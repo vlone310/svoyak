@@ -1,8 +1,8 @@
-//! Одна комната: отдельная задача владеет состоянием и разбирает команды по очереди.
+//! One room: a task owns the state and handles commands one by one.
 
 use std::{future::pending, time::Duration};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::{
     sync::{broadcast, mpsc, oneshot},
     time::Instant,
@@ -10,6 +10,7 @@ use tokio::{
 
 use crate::{
     buzzer::{Buzzer, BuzzerConfig, Decision, Phase, PlayerId, Press, PressOutcome},
+    panel::{HostPanel, PlayerPanel},
     protocol::{ByeReason, JoinError, ServerMessage, You, as_millis, as_millis_opt},
 };
 
@@ -30,55 +31,28 @@ impl Default for RoomConfig {
     }
 }
 
-/// Экран ведущего. Игроки его не получают, поэтому здесь можно показывать ответ.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct HostPanel {
-    pub title: String,
-    pub question: String,
-    pub answer: String,
-    pub note: String,
-    pub actions: Vec<HostAction>,
-}
-
-/// Кнопка ведущего. `id` придумывает приложение и получает его обратно
-/// в [`RoomEvent::HostAction`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HostAction {
-    pub id: String,
-    pub label: String,
-    #[serde(default)]
-    pub style: ActionStyle,
-}
-
-impl HostAction {
-    pub fn new(id: impl Into<String>, label: impl Into<String>, style: ActionStyle) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            style,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ActionStyle {
-    #[default]
-    Plain,
-    Primary,
-    Correct,
-    Wrong,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RoomEvent {
     HostConnected,
     HostDisconnected,
-    /// Ведущий нажал кнопку, которая была на его текущей панели.
+    /// The host tapped a button that was on the current panel, or submitted
+    /// a value from the input field.
     HostAction {
         id: String,
+        value: Option<String>,
+    },
+    /// The same for a player.
+    PlayerAction {
+        player: PlayerId,
+        id: String,
+        value: Option<String>,
+    },
+    /// The player is typing in the field `id` but has not submitted yet.
+    PlayerDraft {
+        player: PlayerId,
+        id: String,
+        value: String,
     },
     PlayerJoined {
         player: PlayerId,
@@ -90,11 +64,11 @@ pub enum RoomEvent {
     PlayerReconnected {
         player: PlayerId,
     },
-    /// Вышел сам или удалён; его место свободно.
+    /// Left or was removed; the place is free.
     PlayerLeft {
         player: PlayerId,
     },
-    /// Кнопки загорятся через `delay`: в этот же момент стоит дать сигнал на табло.
+    /// The buzzers light up in `delay`: the big screen should signal at that moment.
     Opening {
         #[serde(rename = "delay_ms", serialize_with = "as_millis")]
         delay: Duration,
@@ -102,12 +76,17 @@ pub enum RoomEvent {
     FalseStart {
         player: PlayerId,
     },
-    /// Первый нажавший определён. `presses` идут по порядку нажатия.
+    /// The first press is determined. `presses` are in the order they were made.
     Answering {
         player: PlayerId,
         presses: Vec<Press>,
     },
-    /// Время вышло или отвечать больше некому.
+    /// A press while someone else is answering. The room does not store these,
+    /// but the app may put the player in a queue.
+    LatePress {
+        player: PlayerId,
+    },
+    /// Time is up or nobody is left to answer.
     NobodyPressed,
 }
 
@@ -143,7 +122,7 @@ pub struct RoomSnapshot {
 
 pub(crate) type Outbox = mpsc::Sender<ServerMessage>;
 
-/// Чьё это соединение. Номер отличает его от прежних соединений того же человека.
+/// Whose connection it is. The number tells it from the same person's earlier ones.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Seat {
     Player(PlayerId, u64),
@@ -164,9 +143,26 @@ pub(crate) enum Command {
     },
     HostAction {
         id: String,
+        value: Option<String>,
         revision: u64,
     },
     SetHostPanel(HostPanel),
+    PlayerAction {
+        player: PlayerId,
+        id: String,
+        value: Option<String>,
+        revision: u64,
+    },
+    PlayerDraft {
+        player: PlayerId,
+        id: String,
+        value: String,
+        revision: u64,
+    },
+    SetPlayerPanel(PlayerId, Option<PlayerPanel>),
+    SetBuzzerConfig(BuzzerConfig),
+    Exclude(PlayerId),
+    GiveTurn(PlayerId),
     Press {
         player: PlayerId,
         claimed: Option<Duration>,
@@ -183,8 +179,8 @@ pub(crate) enum Command {
     Shutdown,
 }
 
-/// Управление комнатой со стороны табло. Дёшево клонируется, команды не ждут
-/// ответа; после закрытия комнаты они ничего не делают.
+/// Controls the room from the app. Cheap to clone; commands do not wait for
+/// a reply and do nothing once the room is closed.
 #[derive(Clone)]
 pub struct RoomHandle {
     code: String,
@@ -224,13 +220,13 @@ impl RoomHandle {
         &self.code
     }
 
-    /// Секрет ведущего; входит в ссылку [`crate::RoomServer::host_url`].
+    /// The host's secret, part of [`crate::RoomServer::host_url`].
     pub fn host_key(&self) -> &str {
         &self.host_key
     }
 
-    /// Заменить экран ведущего. Нажатия на кнопки прежнего экрана,
-    /// которые ещё в пути, будут отброшены.
+    /// Replaces the host's screen. Taps on the previous one that are still
+    /// on their way will be dropped.
     pub fn set_host_panel(&self, panel: HostPanel) {
         self.send(Command::SetHostPanel(panel));
     }
@@ -239,28 +235,50 @@ impl RoomHandle {
         self.events.subscribe()
     }
 
-    /// Начали читать вопрос: снимает прошлые блокировки, нажатие теперь фальстарт.
+    /// Reading has started: lifts earlier locks; a press is now a false start.
     pub fn start_reading(&self) {
         self.send(Command::StartReading);
     }
 
-    /// Зажечь кнопки. С `window` комната сама сообщит [`RoomEvent::NobodyPressed`],
-    /// учтя нажатия, которые сделаны вовремя, но задержались в сети.
+    /// Lights the buzzers. With `window` the room itself reports
+    /// [`RoomEvent::NobodyPressed`], counting presses made in time but delayed on the way.
     pub fn open(&self, window: Option<Duration>) {
         self.send(Command::Open(window));
     }
 
-    /// Ответ неверный: отвечавший выбывает до следующего вопроса, остальные жмут снова.
+    /// Wrong answer: whoever answered is out until the next question, the rest press again.
     pub fn reject_answer(&self, window: Option<Duration>) {
         self.send(Command::RejectAnswer(window));
     }
 
-    /// Погасить кнопки: ответ верный или вопрос снят.
+    /// Ignore the player's presses until the next [`Self::start_reading`].
+    pub fn exclude(&self, player: PlayerId) {
+        self.send(Command::Exclude(player));
+    }
+
+    /// Lets a player answer without pressing, for example a question only for them.
+    pub fn give_turn(&self, player: PlayerId) {
+        self.send(Command::GiveTurn(player));
+    }
+
+    /// Shows the player a screen instead of the buzzer; `None` brings the buzzer back.
+    /// The buzzer cannot be pressed while the screen is shown, so remove it
+    /// before the question is read.
+    pub fn set_player_panel(&self, player: PlayerId, panel: Option<PlayerPanel>) {
+        self.send(Command::SetPlayerPanel(player, panel));
+    }
+
+    /// Changes the buzzer settings, for example to follow the rules of a pack.
+    pub fn set_buzzer_config(&self, config: BuzzerConfig) {
+        self.send(Command::SetBuzzerConfig(config));
+    }
+
+    /// Turns the buzzers off: the answer is correct or the question is dropped.
     pub fn close(&self) {
         self.send(Command::Close);
     }
 
-    /// Счёт, который игрок видит на телефоне.
+    /// The score the player sees on the phone.
     pub fn set_score(&self, player: PlayerId, score: i64) {
         self.send(Command::SetScore(player, score));
     }
@@ -269,7 +287,7 @@ impl RoomHandle {
         self.send(Command::Remove(player));
     }
 
-    /// `None`, если комната закрыта.
+    /// `None` if the room is closed.
     pub async fn snapshot(&self) -> Option<RoomSnapshot> {
         let (reply, answer) = oneshot::channel();
         self.send(Command::Snapshot(reply));
@@ -287,6 +305,8 @@ struct Player {
     token: String,
     score: i64,
     connection: Connection,
+    panel: Option<PlayerPanel>,
+    panel_revision: u64,
 }
 
 type Connection = Option<(u64, Outbox)>;
@@ -315,7 +335,7 @@ impl Room {
                     None => pending().await,
                 }
             };
-            // Уже пришедшие нажатия разбираются раньше, чем принимается решение.
+            // Presses that have already arrived are handled before deciding.
             tokio::select! {
                 biased;
                 command = inbox.recv() => match command {
@@ -352,21 +372,77 @@ impl Room {
             } => match self.buzzer.press(player, claimed, arrived) {
                 PressOutcome::Accepted => {}
                 PressOutcome::FalseStart { .. } => self.emit(RoomEvent::FalseStart { player }),
+                PressOutcome::Late => {
+                    self.emit(RoomEvent::LatePress { player });
+                    return;
+                }
                 PressOutcome::Locked | PressOutcome::Ignored => return,
             },
             Command::JoinHost { key, outbox, reply } => {
                 let _ = reply.send(self.join_host(&key, outbox));
             }
-            Command::HostAction { id, revision } => {
-                // Панель уже сменилась: кнопка нажата дважды или с опозданием.
-                if revision == self.panel_revision && self.panel.actions.iter().any(|a| a.id == id)
-                {
+            Command::HostAction {
+                id,
+                value,
+                revision,
+            } => {
+                // The panel has changed since: a double or late tap.
+                if revision == self.panel_revision && self.panel.offers(&id, value.as_deref()) {
                     self.panel_revision += 1;
-                    self.emit(RoomEvent::HostAction { id });
+                    self.emit(RoomEvent::HostAction { id, value });
                     self.send_host_state();
                 }
                 return;
             }
+            Command::PlayerAction {
+                player,
+                id,
+                value,
+                revision,
+            } => {
+                let Some(p) = self.player_with_panel(player, revision) else {
+                    return;
+                };
+                let panel = p.panel.as_ref();
+                if !panel.is_some_and(|panel| panel.offers(&id, value.as_deref())) {
+                    return;
+                }
+                p.panel_revision += 1;
+                self.emit(RoomEvent::PlayerAction { player, id, value });
+            }
+            Command::PlayerDraft {
+                player,
+                id,
+                value,
+                revision,
+            } => {
+                let panel = self
+                    .player_with_panel(player, revision)
+                    .and_then(|p| p.panel.as_ref());
+                if panel.is_some_and(|panel| panel.offers(&id, Some(&value))) {
+                    self.emit(RoomEvent::PlayerDraft { player, id, value });
+                }
+                return;
+            }
+            Command::SetPlayerPanel(player, panel) => {
+                let Some(p) = self.players.iter_mut().find(|p| p.id == player) else {
+                    return;
+                };
+                if p.panel == panel {
+                    return;
+                }
+                p.panel = panel;
+                p.panel_revision += 1;
+                self.send_player_state(player);
+                return;
+            }
+            Command::SetBuzzerConfig(config) => {
+                self.buzzer.set_config(config);
+                return;
+            }
+            Command::Exclude(player) => self.buzzer.exclude(player),
+            Command::GiveTurn(player) => self.buzzer.give_turn(player),
+            Command::SetHostPanel(panel) if panel == self.panel => return,
             Command::SetHostPanel(panel) => {
                 self.panel = panel;
                 self.panel_revision += 1;
@@ -384,7 +460,7 @@ impl Room {
                 let Some(p) = self.players.iter_mut().find(|p| p.id == player) else {
                     return;
                 };
-                // Старое соединение могло закрыться уже после переподключения.
+                // The old connection may close after the player has already reconnected.
                 if p.connection
                     .as_ref()
                     .is_none_or(|(id, _)| *id != connection)
@@ -530,6 +606,8 @@ impl Room {
             token,
             score: 0,
             connection: None,
+            panel: None,
+            panel_revision: 0,
         });
         Ok(self.players.len() - 1)
     }
@@ -574,32 +652,44 @@ impl Room {
         }
     }
 
+    fn player_with_panel(&mut self, player: PlayerId, revision: u64) -> Option<&mut Player> {
+        let found = self.players.iter_mut().find(|p| p.id == player);
+        found.filter(|p| p.panel_revision == revision)
+    }
+
     fn broadcast(&mut self) {
         self.send_host_state();
+        let ids: Vec<PlayerId> = self.players.iter().map(|p| p.id).collect();
+        ids.into_iter().for_each(|id| self.send_player_state(id));
+    }
+
+    fn send_player_state(&mut self, id: PlayerId) {
         let phase = self.phase_view();
         let players = self.player_views();
-        for player in &mut self.players {
-            let Some((_, outbox)) = &player.connection else {
-                continue;
-            };
-            let button = self.buzzer.button(player.id).cloned().unwrap_or_default();
-            let state = ServerMessage::State {
-                phase: phase.clone(),
-                you: You {
-                    locked_until: button.locked_until,
-                    excluded: button.excluded,
-                    pressed: self.buzzer.has_pressed(player.id),
-                },
-                players: players.clone(),
-            };
-            // Очередь переполнена: телефон давно не читает. Соединение
-            // закроется, и телефон переподключится сам.
-            if outbox.try_send(state).is_err() {
-                player.connection = None;
-                let _ = self
-                    .events
-                    .send(RoomEvent::PlayerDisconnected { player: player.id });
-            }
+        let button = self.buzzer.button(id).cloned().unwrap_or_default();
+        let pressed = self.buzzer.has_pressed(id);
+        let Some(player) = self.players.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        let Some((_, outbox)) = &player.connection else {
+            return;
+        };
+        let state = ServerMessage::State {
+            phase,
+            you: You {
+                locked_until: button.locked_until,
+                excluded: button.excluded,
+                pressed,
+            },
+            players,
+            panel: player.panel.clone(),
+            revision: player.panel_revision,
+        };
+        // The queue is full: the phone has not been reading for a long time.
+        // The connection will close and the phone will reconnect.
+        if outbox.try_send(state).is_err() {
+            player.connection = None;
+            self.emit(RoomEvent::PlayerDisconnected { player: id });
         }
     }
 }

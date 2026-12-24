@@ -69,12 +69,26 @@ button { touch-action: manipulation; cursor: pointer; }
 .answer h2 { font-size: .85rem; font-weight: 500; color: var(--soft); }
 .answer p { font-size: 1.35rem; font-weight: 700; }
 .note, .status { color: var(--soft); }
+.note { white-space: pre-line; }
+.status:empty { display: none; }
 .status.live { color: var(--ink); font-size: 1.5rem; font-weight: 750; }
 .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px; }
 .players { list-style: none; padding: 0; }
 .players li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 4px; border-top: 1px solid var(--line); }
 .players .current { color: var(--gold); }
 .players b { font-variant-numeric: tabular-nums; }
+
+.game.with-panel { grid-template-rows: auto 1fr auto; }
+.game .panel { width: 100%; max-width: 40rem; overflow-y: auto; align-content: start; padding: 4px; }
+.panel { display: grid; gap: 10px; }
+.panel h2 { font-size: 1.5rem; line-height: 1.2; text-wrap: balance; }
+.panel h3 { font-size: 1rem; font-weight: 600; color: var(--soft); margin-top: 6px; }
+.actions.short { grid-template-columns: repeat(auto-fill, minmax(4.6rem, 1fr)); gap: 8px; }
+.actions.short .action { padding: 10px 4px; min-height: 52px; font-variant-numeric: tabular-nums; }
+.entry { display: grid; gap: 12px; margin-top: 8px; }
+.entry label { display: grid; gap: 6px; }
+.entry input { width: 100%; padding: 14px; font-size: 1.2rem; background: var(--panel); border: 2px solid var(--line); border-radius: 12px;
+  user-select: text; -webkit-user-select: text; }
 
 .offline { position: fixed; inset: auto 0 0; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); text-align: center;
   background: #5a1420; }
@@ -84,4 +98,5 @@ button { touch-action: manipulation; cursor: pointer; }
   .game header { grid-column: 1 / -1; }
   .buzz { grid-row: 2 / 4; grid-column: 2; width: min(76dvh, 50vw); }
   .hint { align-self: center; }
+  .game.with-panel .panel { grid-column: 1 / -1; justify-self: center; }
 }

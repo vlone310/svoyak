@@ -1,4 +1,4 @@
-//! Комната без табло: проверить кнопки с настоящих телефонов.
+//! A room without the big screen, to try the buzzers on real phones.
 
 use std::{
     collections::HashMap,
@@ -9,7 +9,7 @@ use std::{
 
 use clap::Parser;
 use svoyak_room::{
-    ActionStyle, HostAction, HostPanel, PlayerId, RoomConfig, RoomEvent, RoomHandle, RoomServer,
+    ActionStyle, HostPanel, PanelAction, PlayerId, RoomConfig, RoomEvent, RoomHandle, RoomServer,
     lan_addresses, qr_text,
 };
 use tokio::{
@@ -22,14 +22,14 @@ use tokio::{
 struct Args {
     #[arg(long, default_value_t = 8080)]
     port: u16,
-    /// Адрес для QR-кода, если выбранный сам не открывается с телефона
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Адрес для QR-кода, если выбранный сам не открывается с телефона"
+    )]
     ip: Option<IpAddr>,
-    /// Блокировка за фальстарт, мс
-    #[arg(long, default_value_t = 3000)]
+    #[arg(long, default_value_t = 3000, help = "Блокировка за фальстарт, мс")]
     false_start_ms: u64,
-    /// Сколько секунд даётся на нажатие
-    #[arg(long, default_value_t = 10)]
+    #[arg(long, default_value_t = 10, help = "Сколько секунд даётся на нажатие")]
     press_seconds: u64,
 }
 
@@ -103,8 +103,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Заменяет игровое ядро: три вопроса по кругу, верный ответ прибавляет
-/// очки, неверный отнимает.
+/// Stands in for the game core: three questions in a loop, a correct answer adds
+/// points, a wrong one takes them away.
 struct Demo {
     room: RoomHandle,
     window: Duration,
@@ -135,14 +135,15 @@ impl Demo {
             note: String::new(),
             actions: actions
                 .iter()
-                .map(|&(id, label, style)| HostAction::new(id, label, style))
+                .map(|&(id, label, style)| PanelAction::new(id, label, style))
                 .collect(),
+            ..HostPanel::default()
         });
     }
 
     fn handle(&mut self, event: &RoomEvent) {
         match event {
-            RoomEvent::HostAction { id } => match id.as_str() {
+            RoomEvent::HostAction { id, .. } => match id.as_str() {
                 "read" => {
                     self.room.start_reading();
                     self.show(&[("open", "Зажечь кнопки", ActionStyle::Primary)]);
@@ -218,7 +219,10 @@ async fn print_event(room: &RoomHandle, event: RoomEvent) {
     match event {
         RoomEvent::HostConnected => println!("Ведущий на связи"),
         RoomEvent::HostDisconnected => println!("Нет связи с ведущим"),
-        RoomEvent::HostAction { .. } => {}
+        RoomEvent::HostAction { .. }
+        | RoomEvent::PlayerAction { .. }
+        | RoomEvent::PlayerDraft { .. }
+        | RoomEvent::LatePress { .. } => {}
         RoomEvent::PlayerJoined { name, .. } => println!("Вошёл игрок {name}"),
         RoomEvent::PlayerDisconnected { player } => {
             println!("Нет связи: {}", name(room, player).await)

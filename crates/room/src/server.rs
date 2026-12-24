@@ -32,11 +32,11 @@ use crate::{
     room::{Command, Outbox, RoomConfig, RoomHandle, Seat},
 };
 
-/// Телефон сверяет часы раз в секунду, так что тишина означает обрыв.
+/// Phones sync their clocks every second, so silence means a lost connection.
 const SILENCE_LIMIT: Duration = Duration::from_secs(5);
 const MAX_MESSAGE_BYTES: usize = 4096;
 const OUTBOX_SIZE: usize = 64;
-/// Без похожих друг на друга знаков: код могут набирать руками.
+/// No lookalike characters: people may type the code by hand.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 #[derive(Clone)]
@@ -45,7 +45,7 @@ struct Shared {
     epoch: Instant,
 }
 
-/// HTTP-сервер с комнатами. Работает, пока жив; при удалении закрывает комнаты.
+/// HTTP server with rooms. Runs while it is alive; dropping it closes the rooms.
 pub struct RoomServer {
     shared: Shared,
     local_addr: SocketAddr,
@@ -53,8 +53,8 @@ pub struct RoomServer {
 }
 
 impl RoomServer {
-    /// Вызывать внутри рантайма tokio. Чтобы пускать телефоны, нужен адрес
-    /// `0.0.0.0`; порт 0 выберет свободный.
+    /// Must be called inside a tokio runtime. Phones can only connect if the address
+    /// is `0.0.0.0`; port 0 picks a free one.
     pub async fn bind(addr: SocketAddr) -> io::Result<Self> {
         let listener = TcpListener::bind(addr).await?;
         let local_addr = listener.local_addr()?;
@@ -63,7 +63,7 @@ impl RoomServer {
             epoch: Instant::now(),
         };
         let app = router(shared.clone());
-        // Без этого ядро может придержать маленькие пакеты с нажатиями.
+        // Otherwise the kernel may hold back small packets with presses.
         let listener = listener.tap_io(|stream| {
             let _ = stream.set_nodelay(true);
         });
@@ -102,15 +102,15 @@ impl RoomServer {
         }
     }
 
-    /// Ссылка для телефонов. Без `ip` берётся самый вероятный адрес
-    /// из [`lan_addresses`]; если он не тот, передайте другой из списка.
+    /// The link for phones. Without `ip` it uses the most likely address from
+    /// [`lan_addresses`]; if that is the wrong one, pass another from the list.
     pub fn join_url(&self, room: &RoomHandle, ip: Option<IpAddr>) -> String {
         format!("{}/r/{}", self.origin(ip), room.code())
     }
 
-    /// Личная ссылка ведущего. Кто её откроет, тот увидит ответы, поэтому на
-    /// общий экран её выводить нельзя. Ключ стоит после `#`, чтобы браузер
-    /// не отправлял его в адресе запроса.
+    /// The host's private link. Whoever opens it sees the answers, so it must not be
+    /// shown on the big screen. The key goes after `#`, which browsers do not send
+    /// in the request.
     pub fn host_url(&self, room: &RoomHandle, ip: Option<IpAddr>) -> String {
         format!(
             "{}/r/{}/host#{}",
@@ -208,7 +208,7 @@ fn no_room() -> Response {
         .into_response()
 }
 
-/// Если комната одна, достаточно набрать адрес без кода.
+/// With a single room it is enough to type the address without the code.
 async fn index(State(shared): State<Shared>) -> Response {
     let rooms = shared.rooms.read().unwrap();
     let mut codes = rooms.keys();
@@ -251,8 +251,8 @@ async fn serve_socket(socket: WebSocket, room: RoomHandle, epoch: Instant) {
     let (outbox, mut outgoing) = mpsc::channel::<ServerMessage>(OUTBOX_SIZE);
 
     let read = async {
-        // Комната держит последний отправитель: когда она его отпустит,
-        // очередь опустеет и соединение закроется.
+        // The room holds the last sender: once it lets go, the queue drains
+        // and the connection closes.
         let (seat, sync) = join(&mut stream, &room, outbox, epoch).await?;
         read_messages(&mut stream, &room, seat, &sync, epoch).await;
         room.send(Command::Disconnected(seat));
@@ -273,7 +273,7 @@ async fn serve_socket(socket: WebSocket, room: RoomHandle, epoch: Instant) {
     };
     tokio::pin!(read, write);
     tokio::select! {
-        // Дать уйти последнему сообщению, например отказу во входе.
+        // Let the last message out, for example a refusal to join.
         _ = &mut read => write.await,
         () = &mut write => { let _ = timeout(SILENCE_LIMIT * 2, read).await; }
     }
@@ -294,7 +294,7 @@ async fn next_message(
     }
 }
 
-/// Ждёт удачного входа: после отказа можно прислать другое имя.
+/// Waits for a successful join: after a refusal another name may be sent.
 async fn join(
     stream: &mut SplitStream<WebSocket>,
     room: &RoomHandle,
@@ -368,8 +368,49 @@ async fn read_messages(
                 room.send(Command::Remove(player));
                 return;
             }
-            (Seat::Host(_), ClientMessage::HostAction { id, revision }) => {
-                room.send(Command::HostAction { id, revision });
+            (
+                Seat::Host(_),
+                ClientMessage::HostAction {
+                    id,
+                    value,
+                    revision,
+                },
+            ) => {
+                room.send(Command::HostAction {
+                    id,
+                    value,
+                    revision,
+                });
+            }
+            (
+                Seat::Player(player, _),
+                ClientMessage::PlayerAction {
+                    id,
+                    value,
+                    revision,
+                },
+            ) => {
+                room.send(Command::PlayerAction {
+                    player,
+                    id,
+                    value,
+                    revision,
+                });
+            }
+            (
+                Seat::Player(player, _),
+                ClientMessage::PlayerDraft {
+                    id,
+                    value,
+                    revision,
+                },
+            ) => {
+                room.send(Command::PlayerDraft {
+                    player,
+                    id,
+                    value,
+                    revision,
+                });
             }
             _ => return,
         }

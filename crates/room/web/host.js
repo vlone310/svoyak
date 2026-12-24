@@ -1,7 +1,6 @@
-import { $, Connection } from "/common.js";
+import { $, Connection, element, Panel } from "/common.js";
 
 const PHASES = {
-  idle: "Кнопки погашены",
   reading: "Читайте вопрос. Нажатие сейчас считается фальстартом",
   open: "Кнопки горят, ждём первого",
 };
@@ -14,7 +13,7 @@ const connection = new Connection({
   hello: () => ({ type: "join_host", key: location.hash.slice(1) }),
   onStatus(online) {
     $("offline").hidden = online;
-    for (const button of $("actions").children) button.disabled = !online;
+    $("host").inert = !online;
   },
   onMessage(message) {
     if (message.type === "host_state") return render(message);
@@ -35,12 +34,9 @@ function stop(text) {
   $("message").textContent = text;
 }
 
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  node.className = className;
-  node.textContent = text;
-  return node;
-}
+const act = (action) => connection.send({ type: "host_action", ...action });
+const main = new Panel($("actions"), { onAction: act });
+const extra = new Panel($("extra"), { onAction: act });
 
 function render({ phase, players, panel, revision }) {
   $("host").hidden = false;
@@ -54,13 +50,8 @@ function render({ phase, players, panel, revision }) {
   $("status").textContent = answering ? `Отвечает ${answering.name}` : PHASES[phase.name] ?? "";
   $("status").classList.toggle("live", Boolean(answering));
 
-  $("actions").replaceChildren(
-    ...panel.actions.map(({ id, label, style }) => {
-      const button = element("button", `action ${style}`, label);
-      button.addEventListener("click", () => connection.send({ type: "host_action", id, revision }));
-      return button;
-    }),
-  );
+  main.draw({ sections: panel.actions.length ? [{ title: "", actions: panel.actions }] : [] }, revision);
+  extra.draw({ sections: panel.sections, input: panel.input }, revision);
   $("players").replaceChildren(
     ...players.map((player) => {
       const row = element("li", player.id === answering?.id ? "current" : "", "");

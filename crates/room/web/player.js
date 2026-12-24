@@ -1,4 +1,4 @@
-import { $, Connection } from "/common.js";
+import { $, Connection, Panel } from "/common.js";
 
 const ERRORS = {
   name_empty: "Введите имя.",
@@ -18,6 +18,7 @@ let me = null;
 let state = null;
 let pressedNow = false;
 let redraw = 0;
+let panelHiddenAt = -Infinity;
 
 function load() {
   try {
@@ -33,7 +34,7 @@ function save(value) {
     if (value) localStorage.setItem(storageKey, JSON.stringify(value));
     else localStorage.removeItem(storageKey);
   } catch {
-    // Частный режим: место сохранится, пока открыта вкладка.
+    // Private mode: the place is kept while the tab is open.
   }
 }
 
@@ -74,6 +75,11 @@ const connection = new Connection({
   },
 });
 
+const panel = new Panel($("panel"), {
+  onAction: (action) => connection.send({ type: "player_action", ...action }),
+  onDraft: (draft) => connection.send({ type: "player_draft", ...draft }),
+});
+
 function show(screen) {
   $("join").hidden = screen !== "join";
   $("game").hidden = screen !== "game";
@@ -97,9 +103,11 @@ $("leave").addEventListener("click", () => {
 });
 
 function press(event) {
-  if (!me || !state || !connection.online) return;
+  if (!me || !state || state.panel || !connection.online) return;
   const now = performance.now();
-  // Время касания точнее, чем время, когда до него дошёл обработчик.
+  // The second half of a double tap on a panel must not become a false start.
+  if (now - panelHiddenAt < 500) return;
+  // The moment of the touch is more precise than when the handler got to it.
   const touched = Math.abs(now - event.timeStamp) < 1000 ? event.timeStamp : now;
   connection.send({ type: "press", at: connection.toServer(touched) });
   if ($("buzz").dataset.look === "open") {
@@ -116,7 +124,7 @@ $("buzz").addEventListener("pointerdown", (event) => {
 $("buzz").addEventListener("contextmenu", (event) => event.preventDefault());
 addEventListener("keydown", (event) => {
   if (event.repeat || $("game").hidden || (event.code !== "Space" && event.code !== "Enter")) return;
-  if (event.target.id === "leave") return;
+  if (state?.panel || event.target.id === "leave") return;
   event.preventDefault();
   press(event);
 });
@@ -127,7 +135,7 @@ function paint(look, label, hint) {
   $("hint").textContent = hint;
 }
 
-/** Перерисовать, когда часы сервера дойдут до ближайшего из моментов. */
+/** Redraw when the server's clock reaches the nearest of these moments. */
 function redrawAt(...times) {
   const waits = times.filter((t) => t !== null).map((t) => connection.until(t)).filter((wait) => wait > 0);
   if (waits.length) redraw = setTimeout(render, Math.min(...waits));
@@ -138,6 +146,13 @@ function render() {
   if (!me || !state) return;
   const { phase, you, players } = state;
   $("score").textContent = (players.find((p) => p.id === me)?.score ?? 0).toLocaleString("ru");
+
+  $("game").classList.toggle("with-panel", Boolean(state.panel));
+  if (!state.panel && !$("panel").hidden) panelHiddenAt = performance.now();
+  $("panel").hidden = !state.panel;
+  $("panel").inert = !connection.online;
+  $("buzz").hidden = $("hint").hidden = Boolean(state.panel);
+  if (state.panel) return panel.draw(state.panel, state.revision);
 
   if (!connection.online) return paint("idle", "Нет связи", "");
 

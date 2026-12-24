@@ -1,5 +1,5 @@
-//! Сообщения между телефоном и сервером: JSON в текстовых кадрах WebSocket.
-//! Все моменты времени — миллисекунды от запуска сервера.
+//! Messages between a phone and the server: JSON in WebSocket text frames.
+//! All moments are milliseconds since the server started.
 
 use std::time::Duration;
 
@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::{
     PlayerId,
-    room::{HostPanel, PhaseView, PlayerView},
+    panel::{HostPanel, PlayerPanel},
+    room::{PhaseView, PlayerView},
 };
 
 pub fn as_millis<S: Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
@@ -24,25 +25,38 @@ pub fn as_millis_opt<S: Serializer>(d: &Option<Duration>, s: S) -> Result<S::Ok,
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    /// Первое сообщение. `token` возвращает игрока на место после обрыва.
+    /// The first message. `token` returns the player to their place after a drop.
     Join {
         name: String,
         token: Option<String>,
     },
-    /// Первое сообщение ведущего; ключ берётся из его ссылки.
+    /// The host's first message; the key comes from the link.
     JoinHost {
         key: String,
     },
-    /// Ведущий нажал кнопку панели с номером `revision`.
+    /// The host used a button or a field of the panel numbered `revision`.
     HostAction {
         id: String,
+        value: Option<String>,
         revision: u64,
     },
-    /// `at` — момент нажатия в серверном времени.
+    /// The same for a player.
+    PlayerAction {
+        id: String,
+        value: Option<String>,
+        revision: u64,
+    },
+    /// Text that is typed but not sent yet.
+    PlayerDraft {
+        id: String,
+        value: String,
+        revision: u64,
+    },
+    /// `at` is the moment of the press in server time.
     Press {
         at: Option<f64>,
     },
-    /// Сверка часов: сервер вернёт `t0` вместе со своим временем.
+    /// Clock sync: the server returns `t0` along with its own time.
     Sync {
         t0: f64,
     },
@@ -66,20 +80,22 @@ pub enum ServerMessage {
         #[serde(serialize_with = "as_millis")]
         server: Duration,
     },
-    /// Полный снимок; после переподключения больше ничего не нужно.
+    /// A full snapshot; nothing else is needed after a reconnect.
     State {
         phase: PhaseView,
         you: You,
         players: Vec<PlayerView>,
+        panel: Option<PlayerPanel>,
+        revision: u64,
     },
-    /// Отправляется только ведущему: здесь правильный ответ.
+    /// Sent only to the host: it contains the correct answer.
     HostState {
         phase: PhaseView,
         players: Vec<PlayerView>,
         panel: HostPanel,
         revision: u64,
     },
-    /// Сервер закрывает соединение, переподключаться не надо.
+    /// The server closes the connection; the phone must not reconnect.
     Bye {
         reason: ByeReason,
     },
@@ -106,7 +122,7 @@ pub enum JoinError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ByeReason {
-    /// Тот же игрок зашёл или ведущий зашёл с другой вкладки.
+    /// The same player or the host joined from another tab.
     Replaced,
     Removed,
     RoomClosed,

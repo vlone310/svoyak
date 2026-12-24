@@ -2,10 +2,10 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use qrcode::{EcLevel, QrCode, render::svg};
 
-/// Адреса этого компьютера в локальной сети, самый вероятный первым.
+/// This computer's addresses on the local network, the most likely one first.
 ///
-/// VPN и виртуальные машины заводят свои адреса, до которых телефон не
-/// достучится; они уходят в конец списка.
+/// VPNs and virtual machines add addresses a phone cannot reach; those go to
+/// the end of the list.
 pub fn lan_addresses() -> Vec<Ipv4Addr> {
     let mut found: Vec<(bool, bool, String, Ipv4Addr)> = if_addrs::get_if_addrs()
         .unwrap_or_default()
@@ -40,13 +40,13 @@ fn is_virtual(interface: &str) -> bool {
     .any(|prefix| interface.starts_with(prefix))
 }
 
-/// QR-код для показа на табло; `None`, если текст не помещается в код.
+/// QR code for the big screen; `None` if the text does not fit.
 pub fn qr_svg(text: &str) -> Option<String> {
     let code = QrCode::with_error_correction_level(text, EcLevel::M).ok()?;
     Some(code.render::<svg::Color>().min_dimensions(320, 320).build())
 }
 
-/// QR-код для терминала: светлые модули рисуются блоками, как на тёмном фоне.
+/// QR code for a terminal: light modules are drawn as blocks, for a dark background.
 pub fn qr_text(text: &str) -> Option<String> {
     let code = QrCode::with_error_correction_level(text, EcLevel::L).ok()?;
     let width = code.width() as i32;

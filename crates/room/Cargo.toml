@@ -3,7 +3,7 @@ name = "svoyak-room"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Комната «Своей игры»: телефоны игроков как кнопки, честный выбор первого нажавшего"
+description = "Room for the «Своя игра» quiz: phones as buzzers with a fair first press"
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }

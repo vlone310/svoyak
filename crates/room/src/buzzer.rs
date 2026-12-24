@@ -1,14 +1,14 @@
-//! Чистая логика кнопки: без сети, часов и потоков.
+//! Pure buzzer logic: no network, clocks or threads.
 //!
-//! Время всюду передаётся снаружи как [`Duration`] от запуска сервера.
+//! Time always comes from the outside as a [`Duration`] since the server started.
 //!
-//! # Почему порядок честный
+//! # Why the order is fair
 //!
-//! Телефон сверяет часы с сервером и присылает момент нажатия в серверном
-//! времени. Сервер верит ему, но не дальше чем на `compensation` назад от
-//! момента, когда сообщение пришло. Поэтому любое сообщение, пришедшее позже
-//! чем `лучшее нажатие + compensation`, заведомо не может оказаться раньше
-//! лучшего, и ровно в этот момент решение можно объявлять окончательным.
+//! A phone syncs its clock with the server and sends the moment of the press in
+//! server time. The server believes it, but no further back than `compensation`
+//! before the message arrived. So a message that arrives later than
+//! `best press + compensation` cannot possibly beat the best one, and this is
+//! exactly when the decision becomes final.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -21,13 +21,13 @@ pub struct PlayerId(pub u32);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuzzerConfig {
-    /// За сколько до зажигания кнопок об этом узнают телефоны, чтобы кнопки
-    /// загорелись у всех одновременно.
+    /// How early phones learn that the buzzers are about to light up, so that
+    /// they light up for everyone at once.
     pub open_lead: Duration,
-    /// Наибольшая задержка сети, которую сервер компенсирует. На столько же
-    /// может задержаться объявление первого нажавшего.
+    /// The largest network delay the server compensates for. Announcing the winner
+    /// may take just as long.
     pub compensation: Duration,
-    /// На сколько блокируется кнопка за нажатие до сигнала.
+    /// How long a press before the signal locks the buzzer.
     pub false_start_lock: Duration,
 }
 
@@ -41,29 +41,29 @@ impl Default for BuzzerConfig {
     }
 }
 
-/// Засчитанное нажатие.
+/// A press that counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Press {
     pub player: PlayerId,
-    /// Время от зажигания кнопок до нажатия.
+    /// Time from the buzzers lighting up to the press.
     #[serde(rename = "reaction_ms", serialize_with = "crate::protocol::as_millis")]
     pub reaction: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
-    /// Кнопки ни на что не влияют.
+    /// Presses do nothing.
     Idle,
-    /// Вопрос читают: нажатие считается фальстартом.
+    /// The question is being read: a press is a false start.
     Reading {
         since: Duration,
     },
-    /// Кнопки горят (или загорятся в `open_at`).
+    /// The buzzers are lit, or will be at `open_at`.
     Open {
         open_at: Duration,
         closes_at: Option<Duration>,
-        /// С какого момента раннее нажатие наказывается. `None`, если кнопки
-        /// открыли повторно, после неверного ответа.
+        /// From when an early press is punished. `None` if the buzzers were
+        /// lit again after a wrong answer.
         false_start_from: Option<Duration>,
         presses: Vec<Press>,
     },
@@ -78,15 +78,17 @@ pub enum PressOutcome {
     FalseStart {
         locked_until: Duration,
     },
-    /// Кнопка ещё заблокирована за фальстарт.
+    /// Still locked after a false start.
     Locked,
+    /// Someone else is already answering.
+    Late,
     Ignored,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// Первый в `presses` нажал раньше всех и отвечает. Дальше по порядку те,
-    /// чьи нажатия успели прийти до решения.
+    /// The first of `presses` was the earliest and answers. Then, in order, those
+    /// whose presses arrived before the decision.
     Winner {
         player: PlayerId,
         presses: Vec<Press>,
@@ -97,7 +99,7 @@ pub enum Decision {
 #[derive(Debug, Clone, Default)]
 pub struct PlayerButton {
     pub locked_until: Option<Duration>,
-    /// Уже ответил неверно на этот вопрос.
+    /// Must not press until the next question.
     pub excluded: bool,
 }
 
@@ -114,6 +116,23 @@ impl Buzzer {
             config,
             phase: Phase::Idle,
             players: BTreeMap::new(),
+        }
+    }
+
+    pub fn set_config(&mut self, config: BuzzerConfig) {
+        self.config = config;
+    }
+
+    /// Ignore the player's presses until the next question.
+    pub fn exclude(&mut self, player: PlayerId) {
+        if let Some(button) = self.players.get_mut(&player) {
+            button.excluded = true;
+        }
+    }
+
+    pub fn give_turn(&mut self, player: PlayerId) {
+        if self.players.contains_key(&player) {
+            self.phase = Phase::Answering { player };
         }
     }
 
@@ -144,7 +163,7 @@ impl Buzzer {
         }
     }
 
-    /// Новый вопрос: прошлые блокировки и исключения снимаются.
+    /// A new question: earlier locks and exclusions are lifted.
     pub fn start_reading(&mut self, now: Duration) {
         self.players
             .values_mut()
@@ -152,8 +171,8 @@ impl Buzzer {
         self.phase = Phase::Reading { since: now };
     }
 
-    /// Зажигает кнопки через `open_lead`; `window` ограничивает время на нажатие.
-    /// Возвращает момент зажигания.
+    /// Lights the buzzers after `open_lead`; `window` limits the time to press.
+    /// Returns the moment they light up.
     pub fn open(&mut self, now: Duration, window: Option<Duration>) -> Duration {
         let open_at = now + self.config.open_lead;
         let false_start_from = match self.phase {
@@ -169,15 +188,13 @@ impl Buzzer {
         open_at
     }
 
-    /// Исключает отвечавшего до следующего вопроса и открывает кнопки остальным.
-    /// `None`, если сейчас никто не отвечает.
+    /// Excludes whoever answered until the next question and lights the buzzers for
+    /// the rest. `None` if nobody is answering.
     pub fn reject_answer(&mut self, now: Duration, window: Option<Duration>) -> Option<Duration> {
         let Phase::Answering { player } = self.phase else {
             return None;
         };
-        if let Some(button) = self.players.get_mut(&player) {
-            button.excluded = true;
-        }
+        self.exclude(player);
         Some(self.open(now, window))
     }
 
@@ -185,8 +202,8 @@ impl Buzzer {
         self.phase = Phase::Idle;
     }
 
-    /// `claimed` — момент нажатия по словам телефона, `arrived` — когда
-    /// сообщение дошло до сервера.
+    /// `claimed` is the moment of the press according to the phone, `arrived` is when
+    /// the message reached the server.
     pub fn press(
         &mut self,
         player: PlayerId,
@@ -211,11 +228,19 @@ impl Buzzer {
                 ..
             } if at < *open_at => *false_start_from,
             Phase::Open { .. } => None,
+            Phase::Answering { player: answering } if *answering != player => {
+                let locked = button.locked_until.is_some_and(|until| at < until);
+                return if locked {
+                    PressOutcome::Locked
+                } else {
+                    PressOutcome::Late
+                };
+            }
             Phase::Idle | Phase::Answering { .. } => return PressOutcome::Ignored,
         };
         if false_start_from.is_some_and(|from| at >= from) {
-            // Повторные нажатия до сигнала продлевают блокировку, иначе
-            // выгодно было бы долбить по кнопке заранее.
+            // Pressing again before the signal extends the lock, otherwise mashing
+            // the button in advance would pay off.
             let locked_until = at + self.config.false_start_lock;
             button.locked_until = Some(locked_until);
             return PressOutcome::FalseStart { locked_until };
@@ -246,7 +271,7 @@ impl Buzzer {
         PressOutcome::Accepted
     }
 
-    /// Когда нужно вызвать [`Buzzer::poll`], чтобы не опоздать с решением.
+    /// When [`Buzzer::poll`] must be called for the decision to be on time.
     pub fn deadline(&self) -> Option<Duration> {
         let Phase::Open {
             open_at,
@@ -266,7 +291,7 @@ impl Buzzer {
                 closes_at.map(|c| c + self.config.compensation)
             };
         };
-        // Ждать стоит, только если кто-то ещё мог нажать раньше лучшего.
+        // Waiting only makes sense if someone else could still have been earlier.
         let someone_may_be_earlier = self.players.iter().any(|(id, p)| {
             !p.excluded
                 && !presses.iter().any(|x| x.player == *id)
@@ -279,7 +304,7 @@ impl Buzzer {
         })
     }
 
-    /// Принимает решение, если пора. При совпадении времени решает жребий.
+    /// Decides if it is time to. An exact tie is settled by a draw.
     pub fn poll(&mut self, now: Duration, rng: &mut impl Rng) -> Option<Decision> {
         if self.deadline()? > now {
             return None;
@@ -327,7 +352,7 @@ mod tests {
         b
     }
 
-    /// Вопрос читают с 1000 мс, кнопки загораются в 2000 мс.
+    /// Reading starts at 1000 ms, the buzzers light up at 2000 ms.
     fn opened(window: Option<Duration>) -> Buzzer {
         let mut b = buzzer();
         b.start_reading(ms(1000));
@@ -364,9 +389,9 @@ mod tests {
     #[test]
     fn claimed_time_is_clamped() {
         let mut b = opened(None);
-        b.press(A, Some(ms(2000)), ms(2900)); // не раньше 2650
-        b.press(B, Some(ms(2600)), ms(2901)); // не раньше 2651
-        b.press(C, Some(ms(9000)), ms(2902)); // не позже 2902
+        b.press(A, Some(ms(2000)), ms(2900)); // no earlier than 2650
+        b.press(B, Some(ms(2600)), ms(2901)); // no earlier than 2651
+        b.press(C, Some(ms(9000)), ms(2902)); // no later than 2902
         let Some(Decision::Winner { presses, .. }) = b.poll(ms(2902), &mut rng()) else {
             panic!()
         };
@@ -415,7 +440,7 @@ mod tests {
         let mut b = opened(None);
         b.press(A, Some(ms(2100)), ms(2101));
         assert_eq!(winner(&mut b, ms(3000)), Some(A));
-        assert_eq!(b.press(B, Some(ms(3100)), ms(3100)), PressOutcome::Ignored);
+        assert_eq!(b.press(B, Some(ms(3100)), ms(3100)), PressOutcome::Late);
         assert_eq!(b.reject_answer(ms(4000), None), Some(ms(4200)));
         assert_eq!(b.press(B, Some(ms(4100)), ms(4101)), PressOutcome::Ignored);
         assert_eq!(b.press(A, Some(ms(4210)), ms(4211)), PressOutcome::Ignored);
@@ -468,8 +493,8 @@ mod tests {
         );
     }
 
-    /// Шесть игроков, случайные нажатия и задержки в пределах компенсации:
-    /// выигрывает всегда нажавший раньше, в каком бы порядке ни дошли сообщения.
+    /// Six players, random presses and delays within the compensation: the earliest
+    /// press always wins, whatever order the messages arrive in.
     #[test]
     fn random_network_never_changes_the_winner() {
         let mut rng = StdRng::seed_from_u64(42);
@@ -494,7 +519,7 @@ mod tests {
 
             let mut decided = None;
             for (arrived, at, player) in presses {
-                // Решение, срок которого наступил до прихода сообщения.
+                // A decision that was due before this message arrived.
                 if let Some(due) = b.deadline().filter(|d| *d < arrived) {
                     decided = b.poll(due, &mut rng);
                     break;
@@ -504,7 +529,7 @@ mod tests {
             let decided = decided.or_else(|| b.poll(ms(2000), &mut rng));
             assert!(matches!(decided, Some(Decision::Winner { player, .. }) if player == expected));
         }
-        // Проверка не пустая: без поправки на задержку ошибок было бы много.
+        // The test is not vacuous: without compensation there would be many mistakes.
         assert!(arrived_first_but_lost > 2000, "{arrived_first_but_lost}");
     }
 }

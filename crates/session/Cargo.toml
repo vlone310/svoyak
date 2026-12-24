@@ -1,0 +1,18 @@
+[package]
+name = "svoyak-session"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A whole «Своя игра» game: connects the core to the room"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+svoyak-core = { path = "../core" }
+svoyak-room = { path = "../room" }
+tokio = { version = "1.55.0", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+futures-util = "0.3.34"
+tokio = { version = "1.55.0", features = ["net", "rt-multi-thread"] }
+tokio-tungstenite = "0.29"

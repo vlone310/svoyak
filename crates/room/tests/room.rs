@@ -1,4 +1,4 @@
-//! Настоящий сервер и имитированные телефоны, подключённые по WebSocket.
+//! A real server and simulated phones connected over WebSocket.
 
 use std::{
     net::Ipv4Addr,
@@ -8,7 +8,7 @@ use std::{
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use svoyak_room::{
-    ActionStyle, HostAction, HostPanel, PlayerId, RoomConfig, RoomEvent, RoomHandle, RoomServer,
+    ActionStyle, HostPanel, PanelAction, PlayerId, RoomConfig, RoomEvent, RoomHandle, RoomServer,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -54,7 +54,7 @@ impl Game {
             }
         })
         .await
-        .expect("событие не пришло")
+        .expect("no such event")
     }
 
     async fn answering(&mut self) -> (PlayerId, Vec<PlayerId>) {
@@ -65,11 +65,11 @@ impl Game {
             RoomEvent::Answering { player, presses } => {
                 (player, presses.iter().map(|p| p.player).collect())
             }
-            _ => panic!("никто не нажал"),
+            _ => panic!("nobody pressed"),
         }
     }
 
-    /// Прочитать вопрос и дождаться, пока кнопки загорятся.
+    /// Read the question and wait until the buzzers light up.
     async fn light_buttons(&mut self) {
         self.room.start_reading();
         self.room.open(None);
@@ -86,7 +86,7 @@ struct Phone {
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     started: Instant,
     offset: f64,
-    /// Всё, что сервер прислал этому телефону.
+    /// Everything the server has sent to this phone.
     received: String,
 }
 
@@ -128,7 +128,7 @@ impl Phone {
         loop {
             match timeout(ms(8000), self.socket.next())
                 .await
-                .expect("телефон ничего не получил")?
+                .expect("the phone received nothing")?
             {
                 Ok(Message::Text(text)) => {
                     self.received.push_str(&text);
@@ -142,7 +142,7 @@ impl Phone {
 
     async fn receive(&mut self, kind: &str) -> Value {
         loop {
-            let message = self.next().await.expect("соединение закрыто");
+            let message = self.next().await.expect("connection closed");
             if message["type"] == kind {
                 return message;
             }
@@ -176,7 +176,7 @@ impl Phone {
         }
     }
 
-    /// Нажать через `after`; сообщение задержится в сети на `latency`.
+    /// Press after `after`; the message is delayed on the way by `latency`.
     async fn press(&mut self, after: Duration, latency: Duration) {
         sleep(after).await;
         let at = self.local() + self.offset;
@@ -194,7 +194,7 @@ async fn first_to_press_wins_despite_slow_network() {
 
     for _ in 0..3 {
         game.light_buttons().await;
-        // Нажимают Анна, Борис, Вера; доходят Вера, Борис, Анна.
+        // Pressed by Anna, Boris, Vera; arrive from Vera, Boris, Anna.
         let (_, _, (winner, order)) = tokio::join!(
             async { tokio::join!(anna.press(ms(0), ms(190)), boris.press(ms(40), ms(100))) },
             vera.press(ms(80), ms(0)),
@@ -263,7 +263,7 @@ async fn wrong_answer_passes_the_turn() {
     boris.press(ms(20), ms(0)).await;
     assert_eq!(game.answering().await, (boris_id, vec![boris_id]));
 
-    // Отвечать больше некому.
+    // Nobody is left to answer.
     game.room.reject_answer(None);
     game.event(|e| *e == RoomEvent::NobodyPressed).await;
 }
@@ -274,7 +274,7 @@ async fn player_returns_to_the_same_place_after_a_drop() {
     let (phone, id, token) = Phone::join(&game, "Анна").await;
     game.room.set_score(id, 300);
     game.room.start_reading();
-    drop(phone); // обрыв без прощания
+    drop(phone); // dropped without a goodbye
     game.event(|e| *e == RoomEvent::PlayerDisconnected { player: id })
         .await;
 
@@ -319,7 +319,7 @@ async fn second_tab_replaces_the_first() {
     assert!(first.next().await.is_none());
     drop(first);
     sleep(ms(100)).await;
-    // Закрытие старой вкладки не отключает новую.
+    // Closing the old tab does not disconnect the new one.
     assert!(game.room.snapshot().await.unwrap().players[0].connected);
     game.room.remove_player(id);
     assert_eq!(second.receive("bye").await["reason"], "removed");
@@ -366,7 +366,7 @@ fn panel(action: &str) -> HostPanel {
     HostPanel {
         question: "Вопрос".into(),
         answer: ANSWER.into(),
-        actions: vec![HostAction::new(action, "Верно", ActionStyle::Correct)],
+        actions: vec![PanelAction::new(action, "Верно", ActionStyle::Correct)],
         ..HostPanel::default()
     }
 }
@@ -384,7 +384,7 @@ async fn host_sees_the_answer_and_players_never_do() {
     let state = host.receive("host_state").await;
     assert_eq!(state["panel"]["answer"], ANSWER);
 
-    // Игрок не может ни войти ведущим, ни прислать команду ведущего.
+    // A player can neither join as the host nor send the host's commands.
     let mut cheat = Phone::connect(&game).await;
     cheat.send(json!({"type": "join_host", "key": "0"})).await;
     assert_eq!(cheat.receive("join_error").await["reason"], "wrong_key");
@@ -398,11 +398,11 @@ async fn host_sees_the_answer_and_players_never_do() {
     player.press(ms(0), ms(0)).await;
     assert_eq!(game.answering().await.0, id);
 
-    // Двойное касание засчитывается один раз.
+    // A double tap counts once.
     let action = json!({"type": "host_action", "id": "correct", "revision": state["revision"]});
     host.send(action.clone()).await;
     host.send(action).await;
-    game.event(|e| matches!(e, RoomEvent::HostAction { id } if id == "correct"))
+    game.event(|e| matches!(e, RoomEvent::HostAction { id, .. } if id == "correct"))
         .await;
     game.room.set_host_panel(panel("next"));
     game.room.close();
