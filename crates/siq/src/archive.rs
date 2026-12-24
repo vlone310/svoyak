@@ -222,7 +222,7 @@ fn decode(name: &str) -> String {
 fn decode_xml(bytes: Vec<u8>) -> Result<String, SiqError> {
     let bad = || SiqError::BadXml("неизвестная кодировка".to_owned());
     let utf16 = |bytes: &[u8], read: fn([u8; 2]) -> u16| {
-        let units = bytes.chunks_exact(2).map(|pair| read([pair[0], pair[1]]));
+        let units = bytes.as_chunks::<2>().0.iter().map(|pair| read(*pair));
         char::decode_utf16(units)
             .collect::<Result<String, _>>()
             .map_err(|_| bad())

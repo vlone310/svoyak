@@ -267,3 +267,14 @@ fn reads_package_info_and_links() {
         RoundKind::Unknown("странный".into())
     );
 }
+
+#[test]
+fn reads_utf16() {
+    let xml = "\u{feff}<package name=\"Имя\" version=\"5\"/>";
+    let little: Vec<u8> = xml.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let big: Vec<u8> = xml.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    for bytes in [little, big] {
+        let (package, _) = open(&[("content.xml", &bytes)]).read_package().unwrap();
+        assert_eq!(package.name, "Имя");
+    }
+}
