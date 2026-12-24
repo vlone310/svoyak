@@ -5,7 +5,16 @@
 ## Что где лежит
 
 - `crates/core`: правила игры и загрузка паков, без интерфейса и сети.
+- `crates/siq`: импорт паков SIGame (`.siq`) в формат приложения.
 - `packs/example`: пример пака.
 - `docs/pack-format.md`: как написать свой пак.
 
 Тесты: `cargo test --workspace`.
+
+## Паки SIGame
+
+```sh
+cargo run -p svoyak-siq --example import_siq -- пак.siq packs
+```
+
+Команда создаёт в `packs` новую папку с паком и перечисляет всё, что не перенеслось точно.
