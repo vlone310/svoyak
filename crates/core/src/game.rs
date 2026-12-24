@@ -1,0 +1,1275 @@
+use std::time::Duration;
+
+use crate::judge::{HostJudge, Judge, Ruling};
+use crate::state::*;
+use crate::{
+    Bid, CommandError, Event, HostCommand, Pack, PlayerCommand, Question, QuestionType,
+    RoundStarter, Rules, Theme,
+};
+
+type Done = Result<(), CommandError>;
+
+/// Партия. Не знает о часах и сети: время передают в [`Game::advance`].
+pub struct Game {
+    pack: Pack,
+    judge: Box<dyn Judge>,
+    state: GameState,
+    /// Темы текущего раунда вместе с ответами.
+    themes: Vec<Theme>,
+    current: Option<Current>,
+    auction_order: Vec<PlayerId>,
+    /// Финалисты от отстающего к лидеру.
+    finalists: Vec<PlayerId>,
+    sheets: Vec<FinalSheet>,
+    /// Сколько финалистов уже получили оценку.
+    judged: usize,
+    tiebreaks_played: usize,
+    events: Vec<Event>,
+}
+
+/// Разыгрываемый вопрос.
+struct Current {
+    question: Question,
+    view: QuestionView,
+    stake: i64,
+    /// Единственный, кто может отвечать: у кота в мешке и аукциона.
+    answerer: Option<PlayerId>,
+    attempts: Vec<Attempt>,
+}
+
+impl Game {
+    /// Начинает партию с судейством ведущего. Правила берутся из `pack.rules`,
+    /// их можно изменить до вызова.
+    pub fn new(pack: Pack, players: Vec<(PlayerId, String)>) -> Result<Self, CommandError> {
+        Self::with_judge(pack, players, Box::new(HostJudge))
+    }
+
+    pub fn with_judge(
+        pack: Pack,
+        players: Vec<(PlayerId, String)>,
+        judge: Box<dyn Judge>,
+    ) -> Result<Self, CommandError> {
+        let unique = players
+            .iter()
+            .enumerate()
+            .all(|(i, (id, _))| players[..i].iter().all(|(other, _)| other != id));
+        if players.is_empty() || !unique {
+            return Err(CommandError::BadPlayers);
+        }
+        if !pack.problems().is_empty() {
+            return Err(CommandError::BadPack);
+        }
+        let state = GameState {
+            title: pack.title.clone(),
+            chooser: players[0].0,
+            players: players
+                .into_iter()
+                .map(|(id, name)| PlayerState {
+                    id,
+                    name,
+                    score: 0,
+                    active: true,
+                    locked_ms: 0,
+                })
+                .collect(),
+            round: RoundInfo {
+                index: 0,
+                name: String::new(),
+                kind: RoundKind::Normal,
+            },
+            board: Vec::new(),
+            phase: Phase::RoundIntro,
+            timer: None,
+            round_timer: None,
+            paused: false,
+        };
+        let mut game = Self {
+            pack,
+            judge,
+            state,
+            themes: Vec::new(),
+            current: None,
+            auction_order: Vec::new(),
+            finalists: Vec::new(),
+            sheets: Vec::new(),
+            judged: 0,
+            tiebreaks_played: 0,
+            events: Vec::new(),
+        };
+        game.start_round(0);
+        game.events.clear();
+        Ok(game)
+    }
+
+    /// Состояние, которое можно показывать всем.
+    pub fn state(&self) -> &GameState {
+        &self.state
+    }
+
+    /// Состояние для ведущего, с правильным ответом и тайными ставками.
+    pub fn host_state(&self) -> HostState {
+        HostState {
+            game: self.state.clone(),
+            answer: self.current.as_ref().map(|c| AnswerKey {
+                text: c.question.text.clone(),
+                answer: c.question.answer.clone(),
+                accept: c.question.accept.clone(),
+                comment: c.question.comment.clone(),
+                host_note: c.question.host_note.clone(),
+            }),
+            final_sheets: self.sheets.clone(),
+            actions: self.host_actions(),
+        }
+    }
+
+    fn host_actions(&self) -> Vec<HostCommand> {
+        if matches!(self.state.phase, Phase::GameOver { .. }) {
+            return Vec::new();
+        }
+        if self.state.paused {
+            return vec![HostCommand::Resume];
+        }
+        let mut actions = match &self.state.phase {
+            Phase::RoundIntro | Phase::Reading { .. } | Phase::Buzzing { .. } => {
+                vec![HostCommand::Continue]
+            }
+            Phase::Answering { .. } | Phase::FinalJudging { .. } => vec![
+                HostCommand::Judge { correct: true },
+                HostCommand::Judge { correct: false },
+            ],
+            Phase::Reveal { attempts, .. } => {
+                let fixes = attempts.iter().enumerate();
+                std::iter::once(HostCommand::Continue)
+                    .chain(fixes.map(|(attempt, a)| HostCommand::Rejudge {
+                        attempt,
+                        correct: !a.correct,
+                    }))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        if self.current.is_some() {
+            actions.push(HostCommand::CancelQuestion);
+        }
+        if self.state.round.kind != RoundKind::Final {
+            actions.push(HostCommand::EndRound);
+        }
+        actions.push(HostCommand::Pause);
+        actions
+    }
+
+    pub fn rules(&self) -> &Rules {
+        &self.pack.rules
+    }
+
+    /// Команда игрока. При ошибке состояние не меняется.
+    pub fn player(
+        &mut self,
+        player: PlayerId,
+        command: PlayerCommand,
+    ) -> Result<Vec<Event>, CommandError> {
+        if !self.state.players.iter().any(|p| p.id == player) {
+            return Err(CommandError::UnknownPlayer);
+        }
+        if self.state.paused {
+            return Err(CommandError::Paused);
+        }
+        match command {
+            PlayerCommand::Choose { theme, question } => self.choose(player, theme, question),
+            PlayerCommand::Buzz => self.buzz(player),
+            PlayerCommand::GiveCat { to } => self.give_cat(player, to),
+            PlayerCommand::SetCatPrice { price } => self.set_cat_price(player, price),
+            PlayerCommand::Bid { bid } => self.bid(player, bid),
+            PlayerCommand::Answer { text } => self.answer(player, text),
+            PlayerCommand::RemoveFinalTheme { theme } => self.remove_final_theme(player, theme),
+            PlayerCommand::FinalBet { amount } => self.final_bet(player, amount),
+        }?;
+        Ok(std::mem::take(&mut self.events))
+    }
+
+    /// Команда ведущего. При ошибке состояние не меняется.
+    pub fn host(&mut self, command: HostCommand) -> Result<Vec<Event>, CommandError> {
+        let needs_running = matches!(
+            command,
+            HostCommand::Continue
+                | HostCommand::Judge { .. }
+                | HostCommand::CancelQuestion
+                | HostCommand::EndRound
+        );
+        if self.state.paused && needs_running {
+            return Err(CommandError::Paused);
+        }
+        match command {
+            HostCommand::Continue => match self.state.phase {
+                Phase::RoundIntro
+                | Phase::Reading { .. }
+                | Phase::Buzzing { .. }
+                | Phase::Reveal { .. } => {
+                    self.expire();
+                    Ok(())
+                }
+                _ => Err(CommandError::WrongPhase),
+            },
+            HostCommand::Judge { correct } => self.judge_by_host(correct),
+            HostCommand::Rejudge { attempt, correct } => self.rejudge(attempt, correct),
+            HostCommand::CancelQuestion => self.cancel_question(),
+            HostCommand::SetChooser { player } => self.set_chooser(player),
+            HostCommand::SetScore { player, score } => self.set_score(player, score),
+            HostCommand::EndRound => self.end_round(),
+            HostCommand::Pause => {
+                self.state.paused = true;
+                Ok(())
+            }
+            HostCommand::Resume => {
+                self.state.paused = false;
+                Ok(())
+            }
+        }?;
+        Ok(std::mem::take(&mut self.events))
+    }
+
+    /// Сообщает, сколько времени прошло с прошлого вызова.
+    pub fn advance(&mut self, elapsed: Duration) -> Vec<Event> {
+        let mut left = elapsed.as_millis() as u64;
+        while left > 0 && !self.state.paused && !matches!(self.state.phase, Phase::GameOver { .. })
+        {
+            // Идём до ближайшего срабатывания, чтобы один длинный вызов
+            // давал то же самое, что много коротких.
+            let running = |timer: &Option<Timer>| {
+                timer
+                    .map(|t| t.remaining_ms)
+                    .filter(|remaining| *remaining > 0)
+            };
+            let phase_end = running(&self.state.timer);
+            let round_end = running(&self.state.round_timer);
+            let step = [phase_end, round_end]
+                .into_iter()
+                .flatten()
+                .fold(left, u64::min);
+            left -= step;
+            let timers = [&mut self.state.timer, &mut self.state.round_timer];
+            for timer in timers.into_iter().flatten() {
+                timer.remaining_ms = timer.remaining_ms.saturating_sub(step);
+            }
+            for player in &mut self.state.players {
+                player.locked_ms = player.locked_ms.saturating_sub(step);
+            }
+            if round_end == Some(step) {
+                self.events.push(Event::RoundTimeUp);
+                if matches!(self.state.phase, Phase::Choosing { .. }) {
+                    self.next_round();
+                    continue;
+                }
+            }
+            if phase_end == Some(step) {
+                self.expire();
+            }
+        }
+        std::mem::take(&mut self.events)
+    }
+
+    /// Что происходит, когда таймер фазы вышел. У игрока, который не сделал ход,
+    /// ход выбирается самый скромный.
+    fn expire(&mut self) {
+        match &self.state.phase {
+            Phase::RoundIntro => self.begin_round(),
+            Phase::Choosing { .. } => {
+                let cheapest = self
+                    .state
+                    .board
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(t, theme)| {
+                        let cells = theme.cells.iter().enumerate();
+                        cells.map(move |(q, cell)| (t, q, cell))
+                    })
+                    .filter(|(_, _, cell)| !cell.played)
+                    .min_by_key(|(_, _, cell)| cell.price)
+                    .map(|(t, q, _)| (t, q));
+                if let Some((theme, question)) = cheapest {
+                    self.open_question(theme, question);
+                }
+            }
+            Phase::CatRecipient {
+                from, candidates, ..
+            } => {
+                let from = *from;
+                if let Some(to) = candidates.iter().copied().min_by_key(|p| self.score(*p)) {
+                    self.cat_given(from, to);
+                }
+            }
+            Phase::CatPrice {
+                player, options, ..
+            } => {
+                let (player, price) = (*player, options[0]);
+                self.play_alone(player, price);
+            }
+            Phase::Auction(auction) => {
+                let bid = match auction.min_bid {
+                    Some(nominal) if auction.leader.is_none() => Bid::Amount(nominal),
+                    _ => Bid::Pass,
+                };
+                self.apply_bid(auction.clone(), bid);
+            }
+            Phase::Reading { .. } => self.finish_reading(),
+            Phase::Buzzing { .. } => self.reveal(),
+            Phase::Answering { player, .. } => {
+                let player = *player;
+                self.events.push(Event::TimeUp { player });
+            }
+            Phase::Reveal { .. } => self.after_question(),
+            Phase::FinalThemes { themes, .. } => {
+                if let Some(theme) = themes.iter().position(|t| !t.removed) {
+                    self.final_theme_removed(theme);
+                }
+            }
+            Phase::FinalBets { .. } => {
+                for sheet in &mut self.sheets {
+                    sheet.bet.get_or_insert(1);
+                }
+                self.show_final_question();
+            }
+            Phase::FinalAnswers { .. } => self.judge_next_finalist(),
+            Phase::FinalJudging { .. } | Phase::GameOver { .. } => {}
+        }
+    }
+
+    // ---- Раунды ----
+
+    fn start_round(&mut self, index: usize) {
+        let round = &self.pack.rounds[index];
+        let prices: Vec<Vec<i64>> = round
+            .themes
+            .iter()
+            .enumerate()
+            .map(|(t, theme)| {
+                (0..theme.questions.len())
+                    .map(|q| round.price(index, t, q))
+                    .collect()
+            })
+            .collect();
+        let (name, themes) = (round.name.clone(), round.themes.clone());
+        if index > 0 && self.pack.rules.round_starter == RoundStarter::LowestScore {
+            self.state.chooser = self.by_score()[0];
+        }
+        self.open_round(index, name, RoundKind::Normal, themes, prices);
+    }
+
+    fn start_tiebreak(&mut self, contenders: &[PlayerId]) {
+        let theme = self.pack.tiebreak[self.tiebreaks_played].clone();
+        self.tiebreaks_played += 1;
+        for player in &mut self.state.players {
+            player.active = contenders.contains(&player.id);
+        }
+        self.state.chooser = contenders[0];
+        let prices = (0..theme.questions.len())
+            .map(|q| theme.questions[q].price.unwrap_or(100 * (q as i64 + 1)))
+            .collect();
+        self.open_round(
+            self.state.round.index + 1,
+            "Перестрелка".to_owned(),
+            RoundKind::Tiebreak,
+            vec![theme],
+            vec![prices],
+        );
+    }
+
+    fn start_final(&mut self, themes: Vec<Theme>) {
+        for player in &mut self.state.players {
+            player.active = player.score > 0;
+        }
+        self.finalists = self.by_score();
+        self.open_round(
+            self.state.round.index + 1,
+            "Финал".to_owned(),
+            RoundKind::Final,
+            themes,
+            Vec::new(),
+        );
+    }
+
+    fn open_round(
+        &mut self,
+        index: usize,
+        name: String,
+        kind: RoundKind,
+        themes: Vec<Theme>,
+        prices: Vec<Vec<i64>>,
+    ) {
+        self.state.round = RoundInfo { index, name, kind };
+        self.state.round_timer = None;
+        self.state.board = themes
+            .iter()
+            .zip(prices)
+            .map(|(theme, prices)| BoardTheme {
+                name: theme.name.clone(),
+                comment: theme.comment.clone(),
+                cells: prices
+                    .into_iter()
+                    .map(|price| Cell {
+                        price,
+                        played: false,
+                    })
+                    .collect(),
+            })
+            .collect();
+        self.themes = themes;
+        self.events.push(Event::RoundStarted { index });
+        self.enter(Phase::RoundIntro, self.pack.rules.timers.intro);
+    }
+
+    /// Заставка закончилась.
+    fn begin_round(&mut self) {
+        if self.state.round.kind != RoundKind::Final {
+            self.state.round_timer = self.pack.rules.timers.round.map(timer);
+            self.enter_choosing();
+        } else if self.themes.len() == 1 {
+            self.start_final_bets(0);
+        } else {
+            let themes = self
+                .themes
+                .iter()
+                .map(|theme| FinalTheme {
+                    name: theme.name.clone(),
+                    removed: false,
+                })
+                .collect();
+            let player = self.finalists[0];
+            self.enter(
+                Phase::FinalThemes { player, themes },
+                self.pack.rules.timers.final_theme,
+            );
+        }
+    }
+
+    fn next_round(&mut self) {
+        let next = self.state.round.index + 1;
+        if self.state.round.kind == RoundKind::Tiebreak {
+            self.finish();
+        } else if next < self.pack.rounds.len() {
+            self.start_round(next);
+        } else {
+            match self.pack.final_round.clone() {
+                Some(last) if self.state.players.iter().any(|p| p.score > 0) => {
+                    self.start_final(last.themes);
+                }
+                _ => self.finish(),
+            }
+        }
+    }
+
+    /// Определяет победителя среди тех, кто дошёл до последнего раунда.
+    fn finish(&mut self) {
+        let contenders = self.by_score();
+        let best = contenders.iter().map(|p| self.score(*p)).max();
+        let winners: Vec<PlayerId> = contenders
+            .into_iter()
+            .filter(|p| Some(self.score(*p)) == best)
+            .collect();
+        if winners.len() > 1 && self.tiebreaks_played < self.pack.tiebreak.len() {
+            self.start_tiebreak(&winners);
+        } else {
+            self.events.push(Event::GameOver {
+                winners: winners.clone(),
+            });
+            self.state.round_timer = None;
+            self.enter(Phase::GameOver { winners }, None);
+        }
+    }
+
+    fn end_round(&mut self) -> Done {
+        if self.state.round.kind == RoundKind::Final
+            || matches!(self.state.phase, Phase::GameOver { .. })
+        {
+            return Err(CommandError::WrongPhase);
+        }
+        // Показанный вопрос уже сыгран, а незаконченный отменяется.
+        if !matches!(self.state.phase, Phase::Reveal { .. }) {
+            self.refund();
+        }
+        self.current = None;
+        self.next_round();
+        Ok(())
+    }
+
+    // ---- Выбор вопроса ----
+
+    fn enter_choosing(&mut self) {
+        let player = self.state.chooser;
+        self.enter(Phase::Choosing { player }, self.pack.rules.timers.choose);
+    }
+
+    fn choose(&mut self, player: PlayerId, theme: usize, question: usize) -> Done {
+        let Phase::Choosing { player: chooser } = self.state.phase else {
+            return Err(CommandError::WrongPhase);
+        };
+        its_turn(player, chooser)?;
+        let cell = self
+            .state
+            .board
+            .get(theme)
+            .and_then(|t| t.cells.get(question));
+        if cell.is_none_or(|cell| cell.played) {
+            return Err(CommandError::Unavailable);
+        }
+        self.open_question(theme, question);
+        Ok(())
+    }
+
+    fn open_question(&mut self, theme: usize, index: usize) {
+        let cell = &mut self.state.board[theme].cells[index];
+        cell.played = true;
+        let price = cell.price;
+        let question = self.themes[theme].questions[index].clone();
+        let kind = question.kind;
+        let theme_name = question
+            .cat_theme
+            .clone()
+            .unwrap_or_else(|| self.themes[theme].name.clone());
+        self.set_current(question, theme_name.clone(), Some(price));
+        self.events.push(Event::QuestionChosen {
+            theme,
+            question: index,
+            kind,
+        });
+        let chooser = self.state.chooser;
+        match kind {
+            QuestionType::Normal => self.show_question(),
+            QuestionType::Cat => {
+                let candidates: Vec<PlayerId> = self
+                    .active()
+                    .filter(|p| self.pack.rules.cat_to_self || *p != chooser)
+                    .collect();
+                if candidates.is_empty() {
+                    self.cat_given(chooser, chooser);
+                } else {
+                    self.enter(
+                        Phase::CatRecipient {
+                            from: chooser,
+                            theme: theme_name,
+                            candidates,
+                        },
+                        self.pack.rules.timers.cat,
+                    );
+                }
+            }
+            QuestionType::Auction => self.start_auction(chooser, theme_name, price),
+        }
+    }
+
+    fn set_current(&mut self, question: Question, theme: String, price: Option<i64>) {
+        self.current = Some(Current {
+            view: QuestionView {
+                theme,
+                price,
+                kind: question.kind,
+                text: question.text.clone(),
+                media: question.media.clone(),
+            },
+            question,
+            stake: price.unwrap_or(0),
+            answerer: None,
+            attempts: Vec::new(),
+        });
+    }
+
+    // ---- Кот в мешке ----
+
+    fn give_cat(&mut self, player: PlayerId, to: PlayerId) -> Done {
+        let Phase::CatRecipient {
+            from, candidates, ..
+        } = &self.state.phase
+        else {
+            return Err(CommandError::WrongPhase);
+        };
+        its_turn(player, *from)?;
+        if !candidates.contains(&to) {
+            return Err(CommandError::BadRecipient);
+        }
+        self.cat_given(player, to);
+        Ok(())
+    }
+
+    fn cat_given(&mut self, from: PlayerId, to: PlayerId) {
+        self.events.push(Event::CatGiven { from, to });
+        let (fixed, theme) = {
+            let current = self.current();
+            (current.question.cat_price, current.view.theme.clone())
+        };
+        let prices = || self.state.board.iter().flat_map(|t| &t.cells);
+        let mut options = match fixed {
+            Some(price) => vec![price],
+            None => prices()
+                .map(|c| c.price)
+                .min()
+                .into_iter()
+                .chain(prices().map(|c| c.price).max())
+                .collect(),
+        };
+        options.dedup();
+        if let [price] = options[..] {
+            self.play_alone(to, price);
+        } else {
+            self.enter(
+                Phase::CatPrice {
+                    player: to,
+                    theme,
+                    options,
+                },
+                self.pack.rules.timers.cat,
+            );
+        }
+    }
+
+    fn set_cat_price(&mut self, player: PlayerId, price: i64) -> Done {
+        let Phase::CatPrice {
+            player: owner,
+            options,
+            ..
+        } = &self.state.phase
+        else {
+            return Err(CommandError::WrongPhase);
+        };
+        its_turn(player, *owner)?;
+        if !options.contains(&price) {
+            return Err(CommandError::BadBid);
+        }
+        self.play_alone(player, price);
+        Ok(())
+    }
+
+    /// Вопрос разыгрывает один игрок, без кнопки.
+    fn play_alone(&mut self, player: PlayerId, stake: i64) {
+        let current = self.current_mut();
+        current.stake = stake;
+        current.view.price = Some(stake);
+        current.answerer = Some(player);
+        self.show_question();
+    }
+
+    // ---- Аукцион ----
+
+    fn start_auction(&mut self, opener: PlayerId, theme: String, nominal: i64) {
+        self.auction_order = vec![opener];
+        let others = self.by_score().into_iter().filter(|p| *p != opener);
+        self.auction_order.extend(others);
+        let step = self.pack.rules.auction_step.unwrap_or_else(|| {
+            let cells = self.state.board.iter().flat_map(|t| &t.cells);
+            cells.fold(0, |acc, cell| gcd(acc, cell.price))
+        });
+        let auction = Auction {
+            theme,
+            turn: opener,
+            leader: None,
+            high_bid: 0,
+            all_in: false,
+            min_bid: Some(nominal),
+            step,
+            can_pass: false,
+            can_all_in: true,
+            out: Vec::new(),
+        };
+        // Кому не хватает на повышение, тот играет по номиналу.
+        if self.score(opener) <= nominal {
+            self.apply_bid(auction, Bid::Amount(nominal));
+        } else {
+            self.enter(Phase::Auction(auction), self.pack.rules.timers.auction);
+        }
+    }
+
+    fn bid(&mut self, player: PlayerId, bid: Bid) -> Done {
+        let Phase::Auction(auction) = &self.state.phase else {
+            return Err(CommandError::WrongPhase);
+        };
+        its_turn(player, auction.turn)?;
+        let score = self.score(player);
+        let bid = match bid {
+            Bid::Amount(amount) if amount == score => Bid::AllIn,
+            other => other,
+        };
+        let allowed = match bid {
+            Bid::Pass => auction.can_pass,
+            Bid::AllIn => auction.can_all_in,
+            Bid::Amount(amount) => auction.min_bid.is_some_and(|min| {
+                (min..score).contains(&amount) && (amount - min) % auction.step == 0
+            }),
+        };
+        if !allowed {
+            return Err(CommandError::BadBid);
+        }
+        let auction = auction.clone();
+        self.apply_bid(auction, bid);
+        Ok(())
+    }
+
+    fn apply_bid(&mut self, mut auction: Auction, bid: Bid) {
+        let player = auction.turn;
+        match bid {
+            Bid::Pass => auction.out.push(player),
+            Bid::Amount(amount) => {
+                auction.high_bid = amount;
+                auction.leader = Some(player);
+            }
+            Bid::AllIn => {
+                auction.high_bid = self.score(player);
+                auction.leader = Some(player);
+                auction.all_in = true;
+            }
+        }
+        self.events.push(Event::BidMade { player, bid });
+        for other in &self.auction_order {
+            let beaten = self.score(*other) <= auction.high_bid;
+            if beaten && auction.leader != Some(*other) && !auction.out.contains(other) {
+                auction.out.push(*other);
+            }
+        }
+        let order = &self.auction_order;
+        let seat = order.iter().position(|p| *p == player).unwrap_or(0);
+        let next = (1..=order.len())
+            .map(|shift| order[(seat + shift) % order.len()])
+            .find(|p| auction.leader != Some(*p) && !auction.out.contains(p));
+        match (next, auction.leader) {
+            (Some(next), _) => {
+                let raise = auction.high_bid + auction.step;
+                auction.turn = next;
+                auction.min_bid = (!auction.all_in && raise <= self.score(next)).then_some(raise);
+                auction.can_pass = true;
+                auction.can_all_in = true;
+                self.enter(Phase::Auction(auction), self.pack.rules.timers.auction);
+            }
+            (None, winner) => {
+                let winner = winner.unwrap_or(player);
+                self.events.push(Event::AuctionWon {
+                    player: winner,
+                    amount: auction.high_bid,
+                });
+                self.play_alone(winner, auction.high_bid);
+            }
+        }
+    }
+
+    // ---- Вопрос и кнопка ----
+
+    fn show_question(&mut self) {
+        let current = self.current();
+        let phase = Phase::Reading {
+            question: current.view.clone(),
+            answerer: current.answerer,
+        };
+        self.events.push(Event::QuestionShown);
+        self.enter(phase, self.pack.rules.timers.reading);
+    }
+
+    fn finish_reading(&mut self) {
+        if self.state.round.kind == RoundKind::Final {
+            let phase = Phase::FinalAnswers {
+                question: self.current().view.clone(),
+                waiting: self.finalists.clone(),
+            };
+            self.enter(phase, self.pack.rules.timers.final_answer);
+        } else if let Some(player) = self.current().answerer {
+            self.start_answer(player, Vec::new());
+        } else {
+            self.open_buttons();
+        }
+    }
+
+    fn open_buttons(&mut self) {
+        let current = self.current();
+        let phase = Phase::Buzzing {
+            question: current.view.clone(),
+            attempted: current.attempts.iter().map(|a| a.player).collect(),
+        };
+        self.events.push(Event::ButtonsOpened);
+        self.enter(phase, self.pack.rules.timers.buzz);
+    }
+
+    fn buzz(&mut self, player: PlayerId) -> Done {
+        let index = self.index(player);
+        if !self.state.players[index].active {
+            return Err(CommandError::WrongPhase);
+        }
+        let is_final = self.state.round.kind == RoundKind::Final;
+        match &mut self.state.phase {
+            Phase::Reading { answerer: None, .. } if !is_final => {
+                let lock = self.pack.rules.timers.false_start.map_or(0, millis);
+                self.state.players[index].locked_ms = lock;
+                self.events.push(Event::FalseStart { player });
+                Ok(())
+            }
+            Phase::Buzzing { attempted, .. } => {
+                if attempted.contains(&player) {
+                    return Err(CommandError::AlreadyAnswered);
+                }
+                if self.state.players[index].locked_ms > 0 {
+                    return Err(CommandError::Locked);
+                }
+                self.events.push(Event::Buzzed { player });
+                self.start_answer(player, Vec::new());
+                Ok(())
+            }
+            Phase::Answering {
+                player: answering,
+                queue,
+                ..
+            } if self.pack.rules.queue_presses => {
+                let current = self.current.as_ref();
+                if current.is_some_and(|c| c.answerer.is_some()) {
+                    return Err(CommandError::WrongPhase);
+                }
+                let attempted =
+                    current.is_some_and(|c| c.attempts.iter().any(|a| a.player == player));
+                if *answering == player || queue.contains(&player) || attempted {
+                    return Err(CommandError::AlreadyAnswered);
+                }
+                if self.state.players[index].locked_ms > 0 {
+                    return Err(CommandError::Locked);
+                }
+                queue.push(player);
+                self.events.push(Event::Queued { player });
+                Ok(())
+            }
+            _ => Err(CommandError::WrongPhase),
+        }
+    }
+
+    // ---- Ответ и судейство ----
+
+    fn start_answer(&mut self, player: PlayerId, queue: Vec<PlayerId>) {
+        let phase = Phase::Answering {
+            question: self.current().view.clone(),
+            player,
+            given: None,
+            queue,
+        };
+        self.enter(phase, self.pack.rules.timers.answer);
+    }
+
+    fn answer(&mut self, player: PlayerId, text: String) -> Done {
+        let text = text.trim().to_owned();
+        match &mut self.state.phase {
+            Phase::Answering {
+                player: answering,
+                given,
+                ..
+            } => {
+                its_turn(player, *answering)?;
+                if self.state.timer.is_some_and(|t| t.remaining_ms == 0) {
+                    return Err(CommandError::WrongPhase);
+                }
+                *given = Some(text.clone());
+                match self.judge.rule(&self.current().question, &text) {
+                    Ruling::Correct => self.answer_judged(true),
+                    Ruling::Wrong => self.answer_judged(false),
+                    Ruling::AskHost => {}
+                }
+                Ok(())
+            }
+            Phase::FinalAnswers { waiting, .. } => {
+                if !waiting.contains(&player) {
+                    return Err(CommandError::AlreadyAnswered);
+                }
+                waiting.retain(|p| *p != player);
+                let everyone_done = waiting.is_empty();
+                self.sheet(player).answer = Some(text);
+                self.events.push(Event::FinalAnswerGiven { player });
+                if everyone_done {
+                    self.judge_next_finalist();
+                }
+                Ok(())
+            }
+            _ => Err(CommandError::WrongPhase),
+        }
+    }
+
+    fn judge_by_host(&mut self, correct: bool) -> Done {
+        match &self.state.phase {
+            Phase::Answering { .. } => self.answer_judged(correct),
+            Phase::FinalJudging { player, .. } => {
+                let player = *player;
+                self.finalist_judged(player, correct);
+                self.judge_next_finalist();
+            }
+            _ => return Err(CommandError::WrongPhase),
+        }
+        Ok(())
+    }
+
+    fn answer_judged(&mut self, correct: bool) {
+        let Phase::Answering {
+            player,
+            given,
+            queue,
+            ..
+        } = &self.state.phase
+        else {
+            return;
+        };
+        let (player, given, mut queue) = (*player, given.clone(), queue.clone());
+        self.record_attempt(player, correct, self.current().stake, given);
+        let attempts = &self.current().attempts;
+        let someone_left = self
+            .active()
+            .any(|p| attempts.iter().all(|a| a.player != p));
+        if correct || self.current().answerer.is_some() || !someone_left {
+            self.reveal();
+        } else if queue.is_empty() {
+            self.open_buttons();
+        } else {
+            let next = queue.remove(0);
+            self.events.push(Event::Buzzed { player: next });
+            self.start_answer(next, queue);
+        }
+    }
+
+    fn record_attempt(
+        &mut self,
+        player: PlayerId,
+        correct: bool,
+        stake: i64,
+        given: Option<String>,
+    ) {
+        let delta = self.delta(correct, stake);
+        self.current_mut().attempts.push(Attempt {
+            player,
+            correct,
+            stake,
+            delta,
+            given,
+        });
+        self.events.push(Event::Judged { player, correct });
+        self.add_score(player, delta);
+    }
+
+    /// Поставленное самим игроком теряется всегда, цена вопроса по правилам партии.
+    fn delta(&self, correct: bool, stake: i64) -> i64 {
+        let own_bet = self.state.round.kind == RoundKind::Final
+            || self.current().question.kind == QuestionType::Auction;
+        match correct {
+            true => stake,
+            false if own_bet || self.pack.rules.wrong_answer_penalty => -stake,
+            false => 0,
+        }
+    }
+
+    fn reveal(&mut self) {
+        let current = self.current();
+        let phase = Phase::Reveal {
+            question: current.view.clone(),
+            answer: current.question.answer.clone(),
+            answer_media: current.question.answer_media.clone(),
+            comment: current.question.comment.clone(),
+            attempts: current.attempts.clone(),
+        };
+        self.events.push(Event::AnswerRevealed);
+        self.enter(phase, self.pack.rules.timers.reveal);
+    }
+
+    fn after_question(&mut self) {
+        if let Some(current) = self.current.take()
+            && let Some(winner) = current.attempts.iter().find(|a| a.correct)
+        {
+            self.state.chooser = winner.player;
+        }
+        let round_over = self.state.round_timer.is_some_and(|t| t.remaining_ms == 0);
+        let board_empty = self
+            .state
+            .board
+            .iter()
+            .all(|t| t.cells.iter().all(|c| c.played));
+        if self.state.round.kind == RoundKind::Final {
+            self.finish();
+        } else if round_over || board_empty {
+            self.next_round();
+        } else {
+            self.enter_choosing();
+        }
+    }
+
+    // ---- Поправки ведущего ----
+
+    fn rejudge(&mut self, attempt: usize, correct: bool) -> Done {
+        if !matches!(self.state.phase, Phase::Reveal { .. }) {
+            return Err(CommandError::WrongPhase);
+        }
+        let Some(old) = self.current().attempts.get(attempt).cloned() else {
+            return Err(CommandError::Unavailable);
+        };
+        if old.correct == correct {
+            return Ok(());
+        }
+        let delta = self.delta(correct, old.stake);
+        let fixed = &mut self.current_mut().attempts[attempt];
+        fixed.correct = correct;
+        fixed.delta = delta;
+        let player = old.player;
+        self.events.push(Event::Judged { player, correct });
+        self.add_score(player, delta - old.delta);
+        let updated = self.current().attempts.clone();
+        if let Phase::Reveal { attempts, .. } = &mut self.state.phase {
+            *attempts = updated;
+        }
+        Ok(())
+    }
+
+    fn cancel_question(&mut self) -> Done {
+        if self.current.is_none() {
+            return Err(CommandError::WrongPhase);
+        }
+        self.refund();
+        self.events.push(Event::QuestionCancelled);
+        self.after_question();
+        Ok(())
+    }
+
+    fn refund(&mut self) {
+        let attempts = match &mut self.current {
+            Some(current) => std::mem::take(&mut current.attempts),
+            None => return,
+        };
+        for attempt in attempts {
+            self.add_score(attempt.player, -attempt.delta);
+        }
+    }
+
+    fn set_chooser(&mut self, player: PlayerId) -> Done {
+        if !self.state.players.iter().any(|p| p.id == player) {
+            return Err(CommandError::UnknownPlayer);
+        }
+        let is_final = self.state.round.kind == RoundKind::Final;
+        let active = self.active().any(|p| p == player);
+        match &mut self.state.phase {
+            Phase::RoundIntro if !is_final && active => {}
+            Phase::Choosing { player: chooser } if active => *chooser = player,
+            _ => return Err(CommandError::WrongPhase),
+        }
+        self.state.chooser = player;
+        Ok(())
+    }
+
+    fn set_score(&mut self, player: PlayerId, score: i64) -> Done {
+        if !self.state.players.iter().any(|p| p.id == player) {
+            return Err(CommandError::UnknownPlayer);
+        }
+        // От счёта зависят уже сделанные ставки и состав финала.
+        let bets_depend = match self.state.phase {
+            Phase::Auction(_) | Phase::GameOver { .. } => true,
+            Phase::Reveal { .. } => false,
+            _ => self.state.round.kind == RoundKind::Final,
+        };
+        if bets_depend {
+            return Err(CommandError::WrongPhase);
+        }
+        self.add_score(player, score - self.score(player));
+        Ok(())
+    }
+
+    // ---- Финал ----
+
+    fn remove_final_theme(&mut self, player: PlayerId, theme: usize) -> Done {
+        let Phase::FinalThemes {
+            player: turn,
+            themes,
+        } = &self.state.phase
+        else {
+            return Err(CommandError::WrongPhase);
+        };
+        its_turn(player, *turn)?;
+        if themes.get(theme).is_none_or(|t| t.removed) {
+            return Err(CommandError::Unavailable);
+        }
+        self.final_theme_removed(theme);
+        Ok(())
+    }
+
+    fn final_theme_removed(&mut self, theme: usize) {
+        let Phase::FinalThemes { themes, .. } = &self.state.phase else {
+            return;
+        };
+        let mut themes = themes.clone();
+        themes[theme].removed = true;
+        self.events.push(Event::FinalThemeRemoved { theme });
+        let removed = themes.iter().filter(|t| t.removed).count();
+        if removed + 1 == themes.len() {
+            let last = themes.iter().position(|t| !t.removed).unwrap_or(0);
+            self.start_final_bets(last);
+        } else {
+            let player = self.finalists[removed % self.finalists.len()];
+            self.enter(
+                Phase::FinalThemes { player, themes },
+                self.pack.rules.timers.final_theme,
+            );
+        }
+    }
+
+    fn start_final_bets(&mut self, theme: usize) {
+        // Остаётся только выбранная тема, она и будет разыграна.
+        self.themes = vec![self.themes[theme].clone()];
+        self.sheets = self
+            .finalists
+            .iter()
+            .map(|player| FinalSheet {
+                player: *player,
+                bet: None,
+                answer: None,
+            })
+            .collect();
+        self.judged = 0;
+        self.enter(
+            Phase::FinalBets {
+                theme: self.themes[0].name.clone(),
+                waiting: self.finalists.clone(),
+            },
+            self.pack.rules.timers.final_bet,
+        );
+    }
+
+    fn final_bet(&mut self, player: PlayerId, amount: i64) -> Done {
+        let score = self.score(player);
+        let Phase::FinalBets { waiting, .. } = &mut self.state.phase else {
+            return Err(CommandError::WrongPhase);
+        };
+        if !waiting.contains(&player) {
+            return Err(CommandError::NotYourTurn);
+        }
+        if !(1..=score).contains(&amount) {
+            return Err(CommandError::BadBid);
+        }
+        waiting.retain(|p| *p != player);
+        let everyone_done = waiting.is_empty();
+        self.sheet(player).bet = Some(amount);
+        self.events.push(Event::FinalBetPlaced { player });
+        if everyone_done {
+            self.show_final_question();
+        }
+        Ok(())
+    }
+
+    fn show_final_question(&mut self) {
+        let theme = &self.themes[0];
+        let (question, name) = (theme.questions[0].clone(), theme.name.clone());
+        self.set_current(question, name, None);
+        self.show_question();
+    }
+
+    /// Открывает ответы от отстающего к лидеру.
+    fn judge_next_finalist(&mut self) {
+        while let Some(sheet) = self.sheets.get(self.judged) {
+            let player = sheet.player;
+            let given = sheet.answer.clone().unwrap_or_default();
+            let ruling = if given.is_empty() {
+                Ruling::Wrong
+            } else {
+                self.judge.rule(&self.current().question, &given)
+            };
+            match ruling {
+                Ruling::Correct => self.finalist_judged(player, true),
+                Ruling::Wrong => self.finalist_judged(player, false),
+                Ruling::AskHost => {
+                    let question = self.current().view.clone();
+                    self.enter(
+                        Phase::FinalJudging {
+                            question,
+                            player,
+                            given,
+                        },
+                        None,
+                    );
+                    return;
+                }
+            }
+        }
+        self.reveal();
+    }
+
+    fn finalist_judged(&mut self, player: PlayerId, correct: bool) {
+        self.judged += 1;
+        let sheet = self.sheet(player).clone();
+        self.record_attempt(player, correct, sheet.bet.unwrap_or(1), sheet.answer);
+    }
+
+    // ---- Мелочи ----
+
+    fn enter(&mut self, phase: Phase, seconds: Option<f64>) {
+        self.state.phase = phase;
+        self.state.timer = seconds.map(timer);
+    }
+
+    /// Эти фазы наступают только после `set_current`.
+    fn current(&self) -> &Current {
+        self.current.as_ref().expect("вопрос разыгрывается")
+    }
+
+    fn current_mut(&mut self) -> &mut Current {
+        self.current.as_mut().expect("вопрос разыгрывается")
+    }
+
+    fn sheet(&mut self, player: PlayerId) -> &mut FinalSheet {
+        self.sheets
+            .iter_mut()
+            .find(|s| s.player == player)
+            .expect("игрок в финале")
+    }
+
+    fn index(&self, player: PlayerId) -> usize {
+        self.state
+            .players
+            .iter()
+            .position(|p| p.id == player)
+            .expect("игрок есть в партии")
+    }
+
+    fn score(&self, player: PlayerId) -> i64 {
+        self.state.players[self.index(player)].score
+    }
+
+    fn add_score(&mut self, player: PlayerId, delta: i64) {
+        if delta == 0 {
+            return;
+        }
+        let index = self.index(player);
+        let score = &mut self.state.players[index].score;
+        *score += delta;
+        let score = *score;
+        self.events.push(Event::ScoreChanged {
+            player,
+            delta,
+            score,
+        });
+    }
+
+    fn active(&self) -> impl Iterator<Item = PlayerId> {
+        self.state.players.iter().filter(|p| p.active).map(|p| p.id)
+    }
+
+    /// Участники раунда от отстающего к лидеру; при равенстве в порядке мест.
+    fn by_score(&self) -> Vec<PlayerId> {
+        let mut players: Vec<PlayerId> = self.active().collect();
+        players.sort_by_key(|p| self.score(*p));
+        players
+    }
+}
+
+fn its_turn(player: PlayerId, expected: PlayerId) -> Done {
+    if player == expected {
+        Ok(())
+    } else {
+        Err(CommandError::NotYourTurn)
+    }
+}
+
+fn millis(seconds: f64) -> u64 {
+    (seconds * 1000.0) as u64
+}
+
+fn timer(seconds: f64) -> Timer {
+    let ms = millis(seconds);
+    Timer {
+        remaining_ms: ms,
+        total_ms: ms,
+    }
+}
+
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
