@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: desktop-${{ github.ref }}
@@ -20,7 +19,6 @@ env:
 
 jobs:
   build:
-    if: false
     # Intel runners are easier to get; the app is built for both architectures anyway.
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -43,6 +41,7 @@ jobs:
           if-no-files-found: error
 
   play:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -54,8 +53,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: svoyak-macos
-          run-id: 51664736098
-          github-token: ${{ github.token }}
       - name: Play a whole game on the installed app
         run: apps/desktop/e2e/macos.sh ./*.dmg
       - uses: actions/upload-artifact@v4
