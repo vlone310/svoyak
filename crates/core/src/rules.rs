@@ -1,20 +1,20 @@
 use serde::{Deserialize, Serialize};
 
-/// Правила партии. Любое поле можно задать в паке, остальные берутся по умолчанию.
+/// Game rules. A pack may set any field, the rest use defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Rules {
     pub timers: Timers,
-    /// Снимать очки за неверный ответ.
+    /// Take points away for a wrong answer.
     pub wrong_answer_penalty: bool,
-    /// Запоминать нажатия, пока отвечает другой игрок: после неверного ответа
-    /// слово сразу получает следующий в очереди. В телеигре кнопку жмут заново.
+    /// Remember presses while another player is answering: after a wrong answer
+    /// the next in the queue answers at once. On TV players press again.
     pub queue_presses: bool,
-    /// Разрешить оставить кота в мешке себе.
+    /// Allow keeping the cat in the bag.
     pub cat_to_self: bool,
-    /// Шаг ставки на аукционе. Если не задан, это наибольший общий делитель цен раунда.
+    /// Auction bid step. Defaults to the greatest common divisor of the round's prices.
     pub auction_step: Option<i64>,
-    /// Кто выбирает первый вопрос во втором и следующих раундах.
+    /// Who picks the first question in the second and later rounds.
     pub round_starter: RoundStarter,
 }
 
@@ -38,35 +38,35 @@ pub enum RoundStarter {
     LastChooser,
 }
 
-/// Таймеры в секундах. `null` отключает таймер: партия ждёт игрока или ведущего.
+/// Timers in seconds. `null` turns a timer off: the game waits for a player or the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Timers {
-    /// Заставка раунда.
+    /// Round intro.
     pub intro: Option<f64>,
-    /// Выбор вопроса; по истечении берётся первый самый дешёвый.
+    /// Picking a question; on timeout the first cheapest one is taken.
     pub choose: Option<f64>,
-    /// Чтение вопроса; без таймера кнопки открывает ведущий.
+    /// Reading the question; without a timer the host opens the buttons.
     pub reading: Option<f64>,
-    /// Сколько ждать нажатия после открытия кнопок.
+    /// How long to wait for a press once the buttons are open.
     pub buzz: Option<f64>,
-    /// Время на ответ. По истечении решение остаётся за ведущим.
+    /// Time to answer. On timeout the decision stays with the host.
     pub answer: Option<f64>,
-    /// Показ правильного ответа; без таймера дальше ведёт ведущий.
+    /// Showing the right answer; without a timer the host moves on.
     pub reveal: Option<f64>,
-    /// Передача кота в мешке и выбор его цены.
+    /// Giving away the cat in the bag and choosing its price.
     pub cat: Option<f64>,
-    /// Один ход в торгах.
+    /// One auction turn.
     pub auction: Option<f64>,
-    /// Удаление темы в финале.
+    /// Removing a theme in the final.
     pub final_theme: Option<f64>,
-    /// Ставки в финале.
+    /// Final bets.
     pub final_bet: Option<f64>,
-    /// Ответ в финале.
+    /// Final answers.
     pub final_answer: Option<f64>,
-    /// Длительность раунда; по истечении раунд кончается после текущего вопроса.
+    /// Round length; on timeout the round ends after the current question.
     pub round: Option<f64>,
-    /// Блокировка кнопки за фальстарт.
+    /// Button lock for a false start.
     pub false_start: Option<f64>,
 }
 
