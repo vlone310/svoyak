@@ -300,7 +300,8 @@ fn finals_are_moved_to_the_end() {
             .any(|warning| warning.starts_with("Ф2: финал перенесён"))
     );
 
-    let (pack, _) = import_xml(&package(&round("Ф", "final")));
+    let empty = r#"<round name="Пустой"/>"#;
+    let (pack, _) = import_xml(&package(&format!("{empty}{}", round("Ф", "final"))));
     assert_eq!((pack.rounds.len(), pack.final_round), (1, None));
 }
 
@@ -373,4 +374,64 @@ fn oversized_media_is_skipped_with_a_warning() {
             .any(|w| w.message.contains("файл слишком большой"))
     );
     assert!(names(&imported.dir.join("media")).is_empty());
+}
+
+#[test]
+fn tricky_texts_survive_saving() {
+    let texts = [
+        "null",
+        "~",
+        "1e3",
+        "0x10",
+        "2024-01-01",
+        "- a",
+        "? b",
+        "&a *b",
+        "!tag",
+        "%x",
+        "@x",
+        "`x`",
+        "a: b",
+        "a #b",
+        "'",
+        "\"",
+        "\\n",
+        "{a",
+        "[a",
+        "|",
+        ">",
+        "---",
+        "...",
+        "a\nb",
+        "a\n\n  b\n c",
+        "x\u{a0}\u{2028}y\u{85}z",
+        "a\tb",
+        "😀 ёЙ",
+        "=",
+        "<<",
+        "a:",
+        ":",
+        ",",
+        "true",
+    ];
+    let long = "слово ".repeat(400);
+    let texts = texts.iter().copied().chain([long.trim()]);
+    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;");
+    let questions: String = texts
+        .clone()
+        .map(|text| {
+            let text = escape(text);
+            format!(
+                r#"<question price="1"><info><comments>{text}</comments></info><params>
+                <param name="question" type="content"><item>{text}</item></param></params>
+                <right><answer>{text}</answer></right></question>"#
+            )
+        })
+        .collect();
+    let (pack, _) = table(&questions);
+    for (question, text) in pack.rounds[0].themes[0].questions.iter().zip(texts) {
+        assert_eq!(question.text, text);
+        assert_eq!(question.answer, text);
+        assert_eq!(question.comment.as_deref(), Some(text));
+    }
 }

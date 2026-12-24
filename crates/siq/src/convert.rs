@@ -78,7 +78,13 @@ impl<R: Read + Seek> Converter<'_, R> {
             .enumerate()
             .partition(|(_, round)| round.kind != RoundKind::Final);
         // We have a single final and it is always last. A pack without regular rounds is unplayable.
-        let final_round = if tables.is_empty() {
+        let is_empty = |round: &Round| {
+            round
+                .themes
+                .iter()
+                .all(|t| t.questions.iter().all(Option::is_none))
+        };
+        let final_round = if tables.iter().all(|(_, round)| is_empty(round)) {
             None
         } else {
             finals.pop()
