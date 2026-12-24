@@ -177,10 +177,10 @@ impl Phone {
     }
 
     /// Press after `after`; the message is delayed on the way by `latency`.
+    /// The moment is exact even when a busy machine wakes the test up late.
     async fn press(&mut self, after: Duration, latency: Duration) {
-        sleep(after).await;
-        let at = self.local() + self.offset;
-        sleep(latency).await;
+        let at = self.local() + self.offset + after.as_secs_f64() * 1000.0;
+        sleep(after + latency).await;
         self.send(json!({"type": "press", "at": at})).await;
     }
 }
