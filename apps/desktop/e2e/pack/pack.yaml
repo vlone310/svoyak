@@ -1,0 +1,33 @@
+# Pack for the end-to-end test: every kind of media and every special question.
+format: 1
+title: Проверка
+rounds:
+  - name: Первый раунд
+    themes:
+      - name: Медиа
+        questions:
+          - text: Вопрос с картинкой.
+            media: {image: media/sunset.jpg}
+            answer: Закат
+          - text: Вопрос со звуком и картинкой в ответе.
+            media: {audio: media/звук 1.mp3}
+            answer: Нота ля
+            answer_media: {image: media/sunset.jpg}
+          - media: {video: media/clip.mp4}
+            answer: Таблица
+      - name: Разное
+        questions:
+          - text: Обычный вопрос.
+            answer: Ответ
+          - text: Кот в мешке.
+            type: cat
+            answer: Ответ
+          - text: Аукцион.
+            type: auction
+            answer: Ответ
+final:
+  themes:
+    - name: Первая
+      questions: [{text: Финальный вопрос., answer: Ответ}]
+    - name: Вторая
+      questions: [{text: Финальный вопрос., answer: Ответ}]

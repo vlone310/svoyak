@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1045">
+<title>Своя игра</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<form id="join" class="join" hidden>
+  <h1>Своя игра</h1>
+  <label for="name">Как вас зовут?</label>
+  <input id="name" maxlength="20" autocomplete="nickname" enterkeyhint="go" required>
+  <p id="join-error" class="error" role="alert"></p>
+  <button class="action primary">Войти в игру</button>
+</form>
+
+<main id="game" class="game" hidden>
+  <header>
+    <span id="me" class="me"></span>
+    <span id="score" class="score"></span>
+  </header>
+  <button id="buzz" class="buzz" data-look="idle" aria-describedby="hint"><span id="label"></span></button>
+  <div id="panel" class="panel" hidden></div>
+  <p id="hint" class="hint" role="status"></p>
+  <button id="leave" class="link">Выйти</button>
+</main>
+
+<section id="bye" class="join" hidden>
+  <p id="bye-text" role="alert"></p>
+  <button id="again" class="action primary">Войти снова</button>
+</section>
+
+<p id="offline" class="offline" role="status" hidden>Нет связи, подключаемся…</p>
+<script type="module" src="/player.js"></script>
+</body>
+</html>
