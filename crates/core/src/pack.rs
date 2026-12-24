@@ -410,10 +410,10 @@ fn theme_problems(spot: &Spot, themes: &[Theme], prices: Option<&[i64]>, out: &m
 
 fn question_problems(spot: &Spot, q: &Question, out: &mut Vec<Problem>) {
     if q.text.trim().is_empty() && q.media.is_empty() {
-        out.push(spot.problem("нужен text или media"));
+        out.push(spot.problem("нет ни текста, ни файла вопроса"));
     }
     if q.answer.trim().is_empty() {
-        out.push(spot.problem("нет ответа (answer)"));
+        out.push(spot.problem("нет ответа"));
     }
     for (name, price) in [("price", q.price), ("cat_price", q.cat_price)] {
         if price.is_some_and(|p| p <= 0) {

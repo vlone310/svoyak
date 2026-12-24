@@ -1,3 +1,4 @@
+mod editor;
 mod library;
 
 use std::net::Ipv4Addr;
@@ -228,6 +229,9 @@ pub fn run() {
             choose_pack,
             import_siq,
             open_packs_folder,
+            editor::load_pack,
+            editor::save_pack,
+            editor::add_media,
         ])
         .setup(|app| {
             let library = Library::new(app.path().app_data_dir()?.join("packs"))?;

@@ -25,8 +25,9 @@ pub struct PackInfo {
     /// Including the final.
     pub rounds: usize,
     pub questions: usize,
-    /// The bundled pack cannot be edited.
     pub bundled: bool,
+    /// Whether the editor can open the pack: the bundled one and unreadable ones cannot be edited.
+    pub editable: bool,
     /// Why the pack cannot be played.
     pub error: Option<String>,
 }
@@ -70,8 +71,19 @@ impl Library {
                 continue;
             };
             if path.join("pack.yaml").is_file() {
-                packs.push(match Pack::load(&path) {
-                    Ok(pack) => info(id, &pack),
+                let source = fs::read_to_string(path.join("pack.yaml"));
+                let pack = source
+                    .map_err(PackError::from)
+                    .and_then(|source| Pack::parse(&source));
+                packs.push(match pack {
+                    Ok(pack) => {
+                        let problems = pack.problems_in(&path).len();
+                        PackInfo {
+                            editable: true,
+                            error: (problems > 0).then(|| format!("Осталось доделать: {problems}")),
+                            ..info(id, &pack)
+                        }
+                    }
                     Err(error) => broken(id, &error),
                 });
             }
@@ -135,12 +147,16 @@ fn info(id: &str, pack: &Pack) -> PackInfo {
     let themes = pack.rounds.iter().flat_map(|round| &round.themes);
     PackInfo {
         id: id.to_owned(),
-        title: pack.title.clone(),
+        title: match pack.title.trim() {
+            "" => id.to_owned(),
+            title => title.to_owned(),
+        },
         author: pack.author.clone(),
         description: pack.description.clone(),
         rounds: pack.rounds.len() + usize::from(pack.final_round.is_some()),
         questions: themes.map(|theme| theme.questions.len()).sum(),
         bundled: false,
+        editable: false,
         error: None,
     }
 }
@@ -154,6 +170,7 @@ fn broken(id: &str, error: &PackError) -> PackInfo {
         rounds: 0,
         questions: 0,
         bundled: false,
+        editable: false,
         error: Some(error.to_string()),
     }
 }
@@ -192,10 +209,20 @@ mod tests {
     fn broken_pack_is_listed_with_its_error_and_does_not_open() {
         let (_root, library) = library();
         add(&library, "bad", "format: 1\ntitle: Без раундов\n");
+        add(
+            &library,
+            "draft",
+            "format: 1\ntitle: Черновик\nrounds: []\n",
+        );
         let packs = library.list().unwrap();
         assert_eq!(packs[0].id, "bad");
         assert!(packs[0].error.is_some());
+        assert!(!packs[0].editable);
         assert!(library.open("bad").is_err());
+        // An unfinished pack opens only in the editor.
+        assert_eq!(packs[1].error.as_deref(), Some("Осталось доделать: 1"));
+        assert!(packs[1].editable);
+        assert!(library.open("draft").is_err());
     }
 
     #[test]
