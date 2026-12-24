@@ -1,0 +1,17 @@
+[package]
+name = "svoyak-siq"
+version = "0.1.0"
+edition = "2024"
+description = "Import of SIGame packs (.siq)"
+
+[dependencies]
+percent-encoding = "2.3"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+svoyak-core = { path = "../core" }
+thiserror = "2"
+# Only what .NET ZipArchive, used by SIGame, can read: stored, deflate and deflate64.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64"] }
+
+[dev-dependencies]
+tempfile = "3"
