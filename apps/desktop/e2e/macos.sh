@@ -18,3 +18,9 @@ npx --prefix "$e2e" playwright install webkit
 sleep 5
 SCREENSHOT='screencapture -x "$FILE"' node "$e2e/play.mjs" app.log screenshots
 pgrep -x svoyak-desktop
+
+# Sound and video of the pack must really start.
+grep -E "^(playing|error): " app.log || true
+grep "^playing: media/звук 1.mp3$" app.log
+grep "^playing: media/clip.mp4$" app.log
+if grep "^error: " app.log; then exit 1; fi

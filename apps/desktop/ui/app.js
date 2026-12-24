@@ -1,7 +1,7 @@
 // The window draws the state sent by Rust. The game itself is run from the phones.
 import { openPacks } from "./packs.js";
 import { playSound } from "./sounds.js";
-import { el, showError, text } from "./dom.js";
+import { el, log, showError, text } from "./dom.js";
 
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -258,6 +258,7 @@ function mediaNodes(media, phase) {
       el(tag, {
         className: "media",
         src,
+        onplaying: () => log(`playing: ${media[kind]}`),
         onerror: () => showError(`Не удалось показать файл «${media[kind]}»`),
       });
     kept.set(src, node);

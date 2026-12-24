@@ -84,6 +84,12 @@ fn snapshot(board: State<'_, Board>) -> Update {
     board.update()
 }
 
+/// Messages of the window go to the terminal: a release build has no console.
+#[tauri::command]
+fn log(message: String) {
+    eprintln!("{message}");
+}
+
 #[tauri::command]
 fn begin(board: State<'_, Board>) {
     board.session.begin();
@@ -212,6 +218,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            log,
             begin,
             new_game,
             host_entry,
