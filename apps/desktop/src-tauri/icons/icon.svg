@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="186" fill="#1226a8"/><g fill="#2c49e8"><rect x="212" y="212" width="184" height="184" rx="20"/><rect x="420" y="212" width="184" height="184" rx="20"/><rect x="628" y="212" width="184" height="184" rx="20"/><rect x="212" y="420" width="184" height="184" rx="20"/><rect x="628" y="420" width="184" height="184" rx="20"/><rect x="212" y="628" width="184" height="184" rx="20"/><rect x="420" y="628" width="184" height="184" rx="20"/><rect x="628" y="628" width="184" height="184" rx="20"/></g><circle cx="512" cy="512" r="150" fill="#ffc83d"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="wall" x2="0" y2="1"><stop stop-color="#3d52ff"/><stop offset="1" stop-color="#120f52"/></linearGradient>
+    <linearGradient id="beam" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <radialGradient id="dome" cy=".22" r=".85"><stop stop-color="#fff2ad"/><stop offset=".48" stop-color="#ffd43b"/><stop offset="1" stop-color="#f2a100"/></radialGradient>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <path fill="url(#wall)" d="M100 100h824v824H100z"/>
+    <path fill="url(#beam)" d="M190 60h70l330 760H300zM834 60h-70L434 820h290z"/>
+  </g>
+  <circle cx="512" cy="530" r="312" fill="#07061f"/>
+  <circle cx="512" cy="566" r="256" fill="#a86400"/>
+  <circle cx="512" cy="510" r="256" fill="url(#dome)"/>
+</svg>

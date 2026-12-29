@@ -8,13 +8,14 @@ use std::{
 
 use axum::{
     Router,
+    body::Bytes,
     extract::{
         Path, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::{StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::get,
+    routing::{MethodRouter, get},
     serve::ListenerExt,
 };
 use futures_util::{SinkExt, StreamExt, stream::SplitStream};
@@ -147,7 +148,8 @@ impl Drop for RoomServer {
 }
 
 fn router(shared: Shared) -> Router {
-    let asset = |mime: &'static str, body: &'static str| {
+    fn asset(mime: &'static str, body: impl Into<Bytes>) -> MethodRouter<Shared> {
+        let body = body.into();
         get(move || async move {
             (
                 [
@@ -157,8 +159,40 @@ fn router(shared: Shared) -> Router {
                 body,
             )
         })
-    };
-    Router::new()
+    }
+    // Phones may have no internet during the game, so the fonts come from here too.
+    let fonts: [(&str, &'static [u8]); 6] = [
+        (
+            "golos-cyrillic",
+            include_bytes!("../web/fonts/golos-cyrillic.woff2"),
+        ),
+        (
+            "golos-latin",
+            include_bytes!("../web/fonts/golos-latin.woff2"),
+        ),
+        (
+            "sofia-cyrillic",
+            include_bytes!("../web/fonts/sofia-cyrillic.woff2"),
+        ),
+        (
+            "sofia-latin",
+            include_bytes!("../web/fonts/sofia-latin.woff2"),
+        ),
+        (
+            "unbounded-cyrillic",
+            include_bytes!("../web/fonts/unbounded-cyrillic.woff2"),
+        ),
+        (
+            "unbounded-latin",
+            include_bytes!("../web/fonts/unbounded-latin.woff2"),
+        ),
+    ];
+    let router = fonts
+        .into_iter()
+        .fold(Router::new(), |router, (name, font)| {
+            router.route(&format!("/fonts/{name}.woff2"), asset("font/woff2", font))
+        });
+    router
         .route("/", get(index))
         .route("/r/{code}", get(player_page))
         .route("/r/{code}/host", get(host_page))

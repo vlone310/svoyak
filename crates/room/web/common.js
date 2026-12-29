@@ -131,6 +131,11 @@ export function element(tag, className = "", text = "") {
   return node;
 }
 
+/** The same colours as on the board; gold, green and red have meanings. */
+const COLORS = ["#ff8a5c", "#57c8ff", "#ff86d0", "#b4ec51", "#b9a2ff", "#40e0c8", "#ffb347", "#8fb4ff", "#e8d3b0", "#e58bff"];
+export const colorOf = (id) => COLORS[id % COLORS.length];
+export const initial = (name) => [...name][0]?.toUpperCase() ?? "";
+
 /**
  * Draws the buttons and the input field sent by the app. The DOM is rebuilt only
  * when the content changes, so half-typed text and taps in progress survive updates.
@@ -160,6 +165,7 @@ export class Panel {
       nodes.push(this.buttons(section.actions));
     }
     if (input) nodes.push(this.#form(input));
+    this.root.classList.toggle("message", !sections.length && !input);
     this.root.replaceChildren(...nodes);
     this.root.scrollTop = 0;
   }
