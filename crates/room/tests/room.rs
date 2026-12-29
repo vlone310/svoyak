@@ -425,9 +425,28 @@ async fn get(game: &Game, path: &str) -> String {
     let mut stream = TcpStream::connect(game.server.local_addr()).await.unwrap();
     let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).await.unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).await.unwrap();
-    response
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.unwrap();
+    // Fonts are binary, only their headers matter.
+    String::from_utf8_lossy(&response).into_owned()
+}
+
+/// Phones may have no internet, so everything the pages use must come from the room.
+#[tokio::test]
+async fn fonts_come_from_the_room() {
+    let game = Game::new(RoomConfig::default()).await;
+    let css = get(&game, "/style.css").await;
+    let files: Vec<_> = css
+        .split("url(")
+        .skip(1)
+        .map(|rest| rest.split(')').next().unwrap())
+        .collect();
+    assert_eq!(files.len(), 6);
+    for file in files {
+        let response = get(&game, file).await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{file}");
+        assert!(response.contains("content-type: font/woff2"), "{file}");
+    }
 }
 
 #[tokio::test]

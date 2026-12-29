@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0a1045">
+<meta name="theme-color" content="#080722">
 <title>Своя игра</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <form id="join" class="join" hidden>
-  <h1>Своя игра</h1>
+  <h1 class="logo"><span>Своя </span><span>игра</span></h1>
   <label for="name">Как вас зовут?</label>
   <input id="name" maxlength="20" autocomplete="nickname" enterkeyhint="go" required>
   <p id="join-error" class="error" role="alert"></p>
@@ -18,6 +18,7 @@
 
 <main id="game" class="game" hidden>
   <header>
+    <span id="face" class="face" aria-hidden="true"></span>
     <span id="me" class="me"></span>
     <span id="score" class="score"></span>
   </header>

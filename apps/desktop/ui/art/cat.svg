@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 360">
+  <defs>
+    <linearGradient id="sack" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd98f"/><stop offset=".55" stop-color="#e0a24a"/><stop offset="1" stop-color="#9a5b1d"/></linearGradient>
+    <radialGradient id="eye"><stop offset="0" stop-color="#fffbd0"/><stop offset=".6" stop-color="#ffe04a"/><stop offset="1" stop-color="#f2a100"/></radialGradient>
+  </defs>
+  <style>
+    .lid { transform-box: fill-box; transform-origin: center; animation: blink 4.5s infinite; }
+    @keyframes blink { 0%, 92%, 100% { transform: none; } 95% { transform: scaleY(.06); } }
+    @media (prefers-reduced-motion: reduce) { .lid { animation: none; } }
+  </style>
+  <path d="M112 176 96 38q-1-15 12-8l54 40q38-14 76 0l54-40q13-7 12 8l-16 138z" fill="#1a1440"/>
+  <path d="m115 58 34 27-26 31zM285 58l-34 27 26 31z" fill="#ff8fa8"/>
+  <g class="lid"><ellipse cx="160" cy="128" rx="25" ry="27" fill="url(#eye)"/><ellipse cx="160" cy="128" rx="7" ry="22" fill="#120c30"/></g>
+  <g class="lid"><ellipse cx="240" cy="128" rx="25" ry="27" fill="url(#eye)"/><ellipse cx="240" cy="128" rx="7" ry="22" fill="#120c30"/></g>
+  <path d="m191 154h18l-9 10z" fill="#ff8fa8"/>
+  <path d="M84 178C30 232 24 300 58 332c28 26 256 26 284 0 34-32 28-100-26-154-60 26-172 26-232 0z" fill="url(#sack)"/>
+  <path d="M72 184q-8-26 22-22 106 26 212 0 30-4 22 22-8 20-30 24-98 22-196 0-22-4-30-24z" fill="#ffe3a8"/>
+  <path d="M72 184q-8-26 22-22 106 26 212 0 30-4 22 22-128 30-256 0z" fill="#c98a37"/>
+  <g fill="#1a1440"><rect x="122" y="160" width="46" height="46" rx="22"/><rect x="232" y="160" width="46" height="46" rx="22"/></g>
+  <g stroke="#ff8fa8" stroke-width="5" stroke-linecap="round"><path d="M137 190v8M153 190v8M247 190v8M263 190v8"/></g>
+  <path d="M176 254q2-24 25-24 25 0 25 22 0 15-15 23-10 6-10 17" fill="none" stroke="#7a4210" stroke-width="13" stroke-linecap="round"/><circle cx="201" cy="312" r="8.500" fill="#7a4210"/>
+</svg>

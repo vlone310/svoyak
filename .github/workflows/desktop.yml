@@ -74,6 +74,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: svoyak-macos
-      - run: gh release create "$GITHUB_REF_NAME" --title "Своя игра ${GITHUB_REF_NAME#v}" --notes-file docs/install-macos.md ./*.dmg
+      # The tag may come from a release published on the site: then only the file is missing.
+      - run: |
+          gh release view "$GITHUB_REF_NAME" ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Своя игра ${GITHUB_REF_NAME#v}" --notes-file docs/install-macos.md
+          gh release upload "$GITHUB_REF_NAME" ./*.dmg --clobber
         env:
           GH_TOKEN: ${{ github.token }}

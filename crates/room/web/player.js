@@ -1,4 +1,4 @@
-import { $, Connection, Panel } from "/common.js";
+import { $, colorOf, Connection, initial, Panel } from "/common.js";
 
 const ERRORS = {
   name_empty: "Введите имя.",
@@ -50,6 +50,8 @@ const connection = new Connection({
         me = message.player;
         save({ name: message.name, token: message.token });
         $("me").textContent = message.name;
+        $("face").textContent = initial(message.name);
+        document.documentElement.style.setProperty("--who", colorOf(me));
         show("game");
         break;
       case "join_error":
@@ -81,6 +83,7 @@ const panel = new Panel($("panel"), {
 });
 
 function show(screen) {
+  delete document.body.dataset.look;
   $("join").hidden = screen !== "join";
   $("game").hidden = screen !== "game";
   $("bye").hidden = screen !== "bye";
@@ -130,7 +133,7 @@ addEventListener("keydown", (event) => {
 });
 
 function paint(look, label, hint) {
-  $("buzz").dataset.look = look;
+  $("buzz").dataset.look = document.body.dataset.look = look;
   $("label").textContent = label;
   $("hint").textContent = hint;
 }
@@ -145,14 +148,19 @@ function render() {
   clearTimeout(redraw);
   if (!me || !state) return;
   const { phase, you, players } = state;
-  $("score").textContent = (players.find((p) => p.id === me)?.score ?? 0).toLocaleString("ru");
+  const score = players.find((p) => p.id === me)?.score ?? 0;
+  $("score").textContent = score.toLocaleString("ru").replace("-", "−");
+  $("score").classList.toggle("minus", score < 0);
 
   $("game").classList.toggle("with-panel", Boolean(state.panel));
   if (!state.panel && !$("panel").hidden) panelHiddenAt = performance.now();
   $("panel").hidden = !state.panel;
   $("panel").inert = !connection.online;
   $("buzz").hidden = $("hint").hidden = Boolean(state.panel);
-  if (state.panel) return panel.draw(state.panel, state.revision);
+  if (state.panel) {
+    delete document.body.dataset.look;
+    return panel.draw(state.panel, state.revision);
+  }
 
   if (!connection.online) return paint("idle", "Нет связи", "");
 

@@ -1,4 +1,4 @@
-import { $, Connection, element, Panel } from "/common.js";
+import { $, colorOf, Connection, element, initial, Panel } from "/common.js";
 
 const PHASES = {
   reading: "Читайте вопрос. Нажатие сейчас считается фальстартом",
@@ -38,6 +38,12 @@ const act = (action) => connection.send({ type: "host_action", ...action });
 const main = new Panel($("actions"), { onAction: act });
 const extra = new Panel($("extra"), { onAction: act });
 
+function face(player) {
+  const node = element("span", "face", initial(player.name));
+  node.ariaHidden = "true";
+  return node;
+}
+
 function render({ phase, players, panel, revision }) {
   $("host").hidden = false;
   for (const field of ["title", "question", "answer", "note"]) {
@@ -49,14 +55,22 @@ function render({ phase, players, panel, revision }) {
   const answering = phase.name === "answering" ? players.find((p) => p.id === phase.player) : null;
   $("status").textContent = answering ? `Отвечает ${answering.name}` : PHASES[phase.name] ?? "";
   $("status").classList.toggle("live", Boolean(answering));
+  if (answering) {
+    $("status").style.setProperty("--who", colorOf(answering.id));
+    $("status").prepend(face(answering));
+  }
+
+  // The badge already says who answers.
+  if (answering && panel.note === `Отвечает ${answering.name}`) $("note").hidden = true;
 
   main.draw({ sections: panel.actions.length ? [{ title: "", actions: panel.actions }] : [] }, revision);
   extra.draw({ sections: panel.sections, input: panel.input }, revision);
   $("players").replaceChildren(
     ...players.map((player) => {
-      const row = element("li", player.id === answering?.id ? "current" : "", "");
+      const row = element("li", player.id === answering?.id ? "current" : player.connected ? "" : "away");
+      row.style.setProperty("--who", colorOf(player.id));
       const name = player.connected ? player.name : `${player.name} (нет связи)`;
-      row.append(element("span", "", name), element("b", "", player.score.toLocaleString("ru")));
+      row.append(face(player), element("span", "name", name), element("b", "", player.score.toLocaleString("ru").replace("-", "−")));
       return row;
     }),
   );

@@ -36,13 +36,24 @@ async function open(name, url) {
 }
 
 const taken = new Set();
+let pictures = 0;
 /** Saves the board once per name. */
 function shoot(name) {
   if (taken.has(name) || !process.env.SCREENSHOT) return;
   taken.add(name);
+  pictures++;
   execSync(process.env.SCREENSHOT, {
-    env: { ...process.env, FILE: `${shots}/${String(taken.size).padStart(2, "0")}-${name}.png` },
+    env: { ...process.env, FILE: `${shots}/${String(pictures).padStart(2, "0")}-${name}.png` },
   });
+}
+
+/** Saves a phone's screen once per name. */
+async function snap(page, name) {
+  if (taken.has(name)) return;
+  taken.add(name);
+  // Entrance animations are short.
+  await sleep(300);
+  await page.screenshot({ path: `${shots}/phone-${name}.png` });
 }
 
 const labels = (page, selector) =>
@@ -53,6 +64,7 @@ const host = await open("host", await link("Ведущий"));
 const phones = {};
 for (const name of NAMES) {
   const page = await open(name, joinUrl);
+  await snap(page, "join");
   await page.fill("#name", name);
   await page.press("#name", "Enter");
   await page.waitForSelector("#game:not([hidden])");
@@ -66,6 +78,7 @@ async function playerMove() {
   for (const page of Object.values(phones)) {
     const actions = await labels(page, "#panel:not([hidden]) .actions .action");
     if (actions.length) {
+      await snap(page, actions.includes("Пас") ? "auction" : actions.length > 3 ? "choose" : "move");
       const pick = Math.max(actions.indexOf("Пас"), 0);
       if (actions.includes("Пас")) shoot("auction");
       await page.locator("#panel .actions .action").nth(pick).click();
@@ -73,6 +86,7 @@ async function playerMove() {
     }
     const field = await page.$("#panel:not([hidden]) form input");
     if (field) {
+      await snap(page, (await field.getAttribute("max")) ? "bet" : "answer");
       const max = await field.getAttribute("max");
       await field.fill(max ? String(Math.ceil(max / 3)) : "Ответ");
       await page.click("#panel form button");
@@ -89,6 +103,7 @@ async function buzz() {
     if ((await page.getAttribute("#buzz", "data-look")) === "open") open.push(page);
   }
   if (!open.length) return false;
+  await snap(open[0], "buzzer");
   await open[presses++ % open.length].dispatchEvent("#buzz", "pointerdown");
   return true;
 }
@@ -97,6 +112,12 @@ let questions = 0;
 async function hostMove() {
   const actions = await labels(host, "#actions .action");
   let wanted = actions.find((a) => /^(Начать|Зажечь|Слушать|Принимать|Дальше)/.test(a));
+  if (actions.includes("Верно")) {
+    await snap(host, "host");
+    for (const page of Object.values(phones)) {
+      if ((await page.getAttribute("#buzz", "data-look")) === "mine") await snap(page, "mine");
+    }
+  }
   if (actions.includes("Верно")) wanted = presses % 4 === 3 ? "Неверно" : "Верно";
   if (!wanted) return false;
   if (wanted === "Зажечь кнопки") {
@@ -127,7 +148,8 @@ while (!(await labels(host, "#actions .action")).includes("Новая парти
   const moved = (await playerMove()) || (await buzz()) || (await hostMove());
   await sleep(moved ? 90 : 60);
 }
-await sleep(500);
+// The list of players appears line by line.
+await sleep(2500);
 shoot("results");
 console.log(`${await host.innerText("#title")}; questions with a buzzer: ${questions}`);
 console.log((await host.innerText("#players")).replace(/\s*\n\s*/g, " "));
