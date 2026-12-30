@@ -1,5 +1,5 @@
 # Example pack. All fields are described in docs/pack-format.md
-format: 1
+format: 2
 title: Пример пака
 author: Команда «Своей игры»
 description: Два коротких раунда, спецвопросы, финал и перестрелка.
@@ -7,7 +7,7 @@ description: Два коротких раунда, спецвопросы, фи�
 # Any rule may be left out, then its default applies.
 rules:
   timers:
-    buzz: 5     # seconds to press the button
+    buzz: 10    # seconds to think, on top of the time to read the question
     answer: 15  # seconds to answer
 
 rounds:

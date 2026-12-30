@@ -4,9 +4,7 @@ use std::{
 };
 
 use serde::Serialize;
-use svoyak_core::{
-    Bid, Event, Game, GameState, HostCommand, Pack, Phase, PlayerCommand, PlayerId, RoundKind,
-};
+use svoyak_core::{Bid, Event, Game, GameState, HostCommand, Pack, Phase, PlayerCommand, PlayerId};
 use svoyak_room::{BuzzerConfig, PlayerId as PhoneId, RoomEvent, RoomHandle, RoomServer, qr_svg};
 use tokio::{
     sync::{broadcast, mpsc, watch},
@@ -50,6 +48,7 @@ enum Request {
     Begin,
     NewGame,
     LoadPack(Box<Pack>),
+    MediaFinished,
     Host(HostCommand),
 }
 
@@ -141,6 +140,12 @@ impl Session {
         self.request(Request::LoadPack(Box::new(pack)));
     }
 
+    /// The big screen has played the clip that [`GameState::media_playing`] is about,
+    /// or cannot play it. The question's timer starts now.
+    pub fn media_finished(&self) {
+        self.request(Request::MediaFinished);
+    }
+
     /// The host's command given on the computer. Ignored if it makes no sense now.
     pub fn host(&self, command: HostCommand) {
         self.request(Request::Host(command));
@@ -174,7 +179,11 @@ struct Person {
 enum Buttons {
     Off,
     Reading,
-    Open { attempted: Vec<PlayerId> },
+    Open {
+        attempted: Vec<PlayerId>,
+        /// The time to press is running: it does not while a clip plays.
+        timed: bool,
+    },
     Turn(PlayerId),
 }
 
@@ -238,6 +247,10 @@ impl Runner {
                 self.pack = Some(*pack);
             }
             Request::LoadPack(_) => {}
+            Request::MediaFinished => {
+                let events = self.game.as_mut().map(Game::media_finished);
+                self.report(events);
+            }
             Request::Host(command) => self.host(command),
         }
     }
@@ -279,6 +292,10 @@ impl Runner {
             RoomEvent::LatePress { .. } => {}
             RoomEvent::NobodyPressed => {
                 if matches!(self.phase(), Some(Phase::Buzzing { .. })) {
+                    // Nobody is left to wait for, so a clip still playing is cut off first.
+                    if self.game.as_ref().is_some_and(|g| g.state().media_playing) {
+                        self.host(HostCommand::Continue);
+                    }
                     self.host(HostCommand::Continue);
                 }
             }
@@ -337,6 +354,10 @@ impl Runner {
             }
             HostTap::StopWaiting => self.stop_waiting(),
             HostTap::Menu(menu) => self.menu = menu,
+            HostTap::Remove(player) if self.game.is_none() => {
+                self.room.remove_player(PhoneId(player.0));
+            }
+            HostTap::Remove(_) => {}
         }
     }
 
@@ -515,11 +536,13 @@ impl Runner {
         self.sync_buttons();
         let host = match &self.game {
             Some(game) => panels::host_panel(&game.host_state(), self.menu),
-            None => panels::lobby_host_panel(
-                self.pack.as_ref().map(|p| p.title.as_str()),
-                self.people.len(),
-                &self.error,
-            ),
+            None => {
+                let people: Vec<_> = (self.people.iter())
+                    .map(|p| (PlayerId(p.phone.0), p.name.as_str()))
+                    .collect();
+                let pack = self.pack.as_ref().map(|p| p.title.as_str());
+                panels::lobby_host_panel(pack, &people, &self.error, self.menu)
+            }
         };
         self.room.set_host_panel(host);
         self.publish();
@@ -551,16 +574,13 @@ impl Runner {
 
     fn sync_buttons(&mut self) {
         let state = self.game.as_ref().map(Game::state);
-        let wanted = match state.map(|s| (&s.phase, s.paused, s.round.kind)) {
-            Some((Phase::Reading { answerer: None, .. }, false, kind))
-                if kind != RoundKind::Final =>
-            {
-                Buttons::Reading
-            }
-            Some((Phase::Buzzing { attempted, .. }, false, _)) => Buttons::Open {
+        let wanted = match state.map(|s| (&s.phase, s.paused)) {
+            Some((Phase::Reading { .. }, false)) => Buttons::Reading,
+            Some((Phase::Buzzing { attempted, .. }, false)) => Buttons::Open {
                 attempted: attempted.clone(),
+                timed: state.is_some_and(|s| s.timer.is_some()),
             },
-            Some((Phase::Answering { player, .. }, ..)) => Buttons::Turn(*player),
+            Some((Phase::Answering { player, .. }, _)) => Buttons::Turn(*player),
             _ => Buttons::Off,
         };
         if wanted == self.buttons {
@@ -572,11 +592,26 @@ impl Runner {
                 self.room.start_reading();
                 self.exclude_except_active(&[]);
             }
-            Buttons::Open { attempted } => {
-                self.exclude_except_active(attempted);
+            Buttons::Open { attempted, .. } => {
                 let timer = state.and_then(|s| s.timer);
-                self.room
-                    .open(timer.map(|t| Duration::from_millis(t.remaining_ms)));
+                let window = timer.map(|t| Duration::from_millis(t.remaining_ms));
+                match (&self.buttons, window) {
+                    // The clip has ended. Lighting the buttons again would drop a press
+                    // that has just been made.
+                    (
+                        Buttons::Open {
+                            attempted: lit_for, ..
+                        },
+                        Some(window),
+                    ) if lit_for == attempted => self.room.limit(window),
+                    (before, _) => {
+                        if *before == Buttons::Off {
+                            self.room.new_question();
+                        }
+                        self.exclude_except_active(attempted);
+                        self.room.open(window);
+                    }
+                }
             }
             Buttons::Turn(player) => {
                 let seat = self.seats.iter().find(|s| s.player == *player);

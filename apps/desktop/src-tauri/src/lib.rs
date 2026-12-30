@@ -101,6 +101,12 @@ fn new_game(board: State<'_, Board>) {
     board.session.new_game();
 }
 
+/// The clip of the current question has ended or cannot be played.
+#[tauri::command]
+fn media_finished(board: State<'_, Board>) {
+    board.session.media_finished();
+}
+
 /// The host's page shows answers, so the window asks for its link only on request.
 #[tauri::command]
 fn host_entry(board: State<'_, Board>) -> HostEntry {
@@ -181,6 +187,20 @@ fn open_packs_folder(app: AppHandle, library: State<'_, Library>) -> Result<(), 
         .map_err(|e| e.to_string())
 }
 
+/// Everyone plays from phones, so macOS sees an idle computer and would turn the
+/// board off in the middle of a game. The system tool stops with the app.
+#[cfg(target_os = "macos")]
+#[allow(clippy::zombie_processes)] // it outlives this process, there is nothing to wait for
+fn keep_display_on() {
+    let app = std::process::id().to_string();
+    let result = std::process::Command::new("/usr/bin/caffeinate")
+        .args(["-d", "-i", "-w", &app])
+        .spawn();
+    if let Err(error) = result {
+        eprintln!("the display may turn off: {error}");
+    }
+}
+
 /// Forwards every change of the game to the window.
 fn forward_updates(app: &AppHandle) {
     let board = app.state::<Board>();
@@ -222,6 +242,7 @@ pub fn run() {
             log,
             begin,
             new_game,
+            media_finished,
             host_entry,
             open_host_page,
             toggle_fullscreen,
@@ -241,6 +262,8 @@ pub fn run() {
             app.manage(tauri::async_runtime::block_on(Board::start(&library))?);
             app.manage(library);
             forward_updates(app.handle());
+            #[cfg(target_os = "macos")]
+            keep_display_on();
             Ok(())
         })
         .run(tauri::generate_context!())

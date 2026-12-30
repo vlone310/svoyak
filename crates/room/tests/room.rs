@@ -299,6 +299,32 @@ async fn player_returns_to_the_same_place_after_a_drop() {
 }
 
 #[tokio::test]
+async fn player_without_a_token_returns_by_name_once_offline() {
+    let mut game = Game::new(RoomConfig::default()).await;
+    let (phone, id, old_token) = Phone::join(&game, "Анна").await;
+    game.room.set_score(id, 300);
+    let mut other = Phone::connect(&game).await;
+    let hello = json!({"type": "join", "name": " анна ", "token": null});
+    other.send(hello.clone()).await;
+    assert_eq!(other.receive("join_error").await["reason"], "name_taken");
+
+    drop(phone);
+    game.event(|e| matches!(e, RoomEvent::PlayerDisconnected { .. }))
+        .await;
+    other.send(hello).await;
+    assert_eq!(other.receive("welcome").await["player"], id.0);
+    game.event(|e| matches!(e, RoomEvent::PlayerReconnected { .. }))
+        .await;
+    other.state(|m| m["players"][0]["score"] == 300).await;
+
+    // The old device does not push the new one out.
+    let mut old = Phone::connect(&game).await;
+    old.send(json!({"type": "join", "name": "Анна", "token": old_token}))
+        .await;
+    assert_eq!(old.receive("join_error").await["reason"], "name_taken");
+}
+
+#[tokio::test]
 async fn silent_phone_is_reported_as_disconnected() {
     let mut game = Game::new(RoomConfig::default()).await;
     let (_phone, id, _) = Phone::join(&game, "Анна").await;

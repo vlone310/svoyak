@@ -14,14 +14,19 @@ printf e2e > "$data/last-pack"
 npm install --prefix "$e2e" --no-save playwright@1
 npx --prefix "$e2e" playwright install webkit
 
+# Wake the display; from here on the app itself must keep it on.
+caffeinate -u -t 2
 /Applications/Svoyak.app/Contents/MacOS/svoyak-desktop > app.log 2>&1 &
 sleep 5
+pmset -g assertions | grep "caffeinate.*PreventUserIdleDisplaySleep"
 
 # Make a pack in the editor and check what it has saved.
 picture="$(cd "$e2e" && pwd)/pack/media/sunset.jpg"
 mkdir -p screenshots
 osascript -l JavaScript "$e2e/editor-macos.js" "$picture" || {
   screencapture -x screenshots/editor-failed.png
+  pmset -g assertions
+  tail -20 app.log
   exit 1
 }
 grep "Пак с Mac" "$data/packs/Пак с Mac/pack.yaml"

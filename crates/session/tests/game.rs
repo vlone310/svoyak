@@ -274,14 +274,7 @@ async fn whole_example_game_from_lobby_to_winner() {
             };
             // Everyone answers correctly; the players make their own moves.
             let label = first["label"].as_str().unwrap();
-            let mine = [
-                "Начать раунд",
-                "Зажечь",
-                "Слушать",
-                "Принимать",
-                "Верно",
-                "Дальше",
-            ];
+            let mine = ["Начать раунд", "Верно", "Дальше"];
             if mine.iter().any(|l| label.starts_with(l)) {
                 let tap = json!({"type": "host_action", "id": first["id"], "value": null, "revision": m["revision"]});
                 host.send(tap).await;
@@ -338,14 +331,13 @@ async fn whole_example_game_from_lobby_to_winner() {
 
 #[tokio::test]
 async fn wrong_answer_passes_the_question_and_scores_reach_phones() {
-    let mut table = Table::new(short_pack("{ timers: { buzz: 2 } }")).await;
+    let mut table = Table::new(short_pack("{ timers: { reading: 0.5, buzz: 1.5 } }")).await;
     let mut anna = table.player("Анна").await;
     let mut boris = table.player("Борис").await;
     let mut host = table.host().await;
     host.tap("host_state", "Начать игру").await;
     host.tap("host_state", "Начать раунд").await;
     anna.tap("state", "100").await;
-    host.tap("host_state", "Зажечь кнопки").await;
     anna.press_when_lit().await;
     host.tap("host_state", "Неверно").await;
     anna.until("state", |m| {
@@ -373,7 +365,6 @@ async fn wrong_answer_passes_the_question_and_scores_reach_phones() {
     // Nobody presses the second question: the room closes it by the timer.
     host.tap("host_state", "Дальше").await;
     boris.tap("state", "200").await;
-    host.tap("host_state", "Зажечь кнопки").await;
     let game = table
         .until_phase(|p| matches!(p, Phase::Reveal { attempts, .. } if attempts.is_empty()))
         .await;
@@ -382,7 +373,10 @@ async fn wrong_answer_passes_the_question_and_scores_reach_phones() {
 
 #[tokio::test]
 async fn false_start_blocks_the_player() {
-    let mut table = Table::new(short_pack("{ timers: { buzz: 10, false_start: 1 } }")).await;
+    let mut table = Table::new(short_pack(
+        "{ false_starts: true, timers: { reading: 1, buzz: 10, false_start: 2 } }",
+    ))
+    .await;
     let mut anna = table.player("Анна").await;
     let mut host = table.host().await;
     host.tap("host_state", "Начать игру").await;
@@ -394,7 +388,6 @@ async fn false_start_blocks_the_player() {
     table
         .until(|s| s.game.as_ref().is_some_and(|g| g.players[0].locked_ms > 0))
         .await;
-    host.tap("host_state", "Зажечь кнопки").await;
     anna.press_when_lit().await; // still blocked
     sleep(Duration::from_millis(900)).await;
     assert!(matches!(
@@ -429,14 +422,14 @@ async fn host_moves_for_a_player_and_corrects_the_score() {
     host.tap("host_state", "Начать раунд").await;
     host.tap("host_state", "200").await;
     let game = table
-        .until_phase(|p| matches!(p, Phase::Reading { .. }))
+        .until_phase(|p| matches!(p, Phase::Buzzing { .. }))
         .await;
     assert!(game.board[0].cells[1].played);
 }
 
 #[tokio::test]
 async fn final_takes_the_draft_when_time_runs_out() {
-    let mut table = Table::new(short_pack("{ timers: { final_answer: 1.5 } }")).await;
+    let mut table = Table::new(short_pack("{ timers: { reading: 0.5, final_answer: 1 } }")).await;
     let mut anna = table.player("Анна").await;
     let mut host = table.host().await;
     table.until(|s| s.players.len() == 1).await;
@@ -458,7 +451,6 @@ async fn final_takes_the_draft_when_time_runs_out() {
     let send = |value: &str| json!({"type": "player_action", "id": bet["panel"]["input"]["id"], "value": value, "revision": bet["revision"]});
     anna.send(send("501")).await; // more than the score, dropped by the room
     anna.send(send("500")).await;
-    host.tap("host_state", "Принимать ответы").await;
     let ask = anna
         .until("state", |m| m["panel"]["input"]["kind"]["type"] == "text")
         .await;
@@ -495,7 +487,6 @@ async fn player_who_left_returns_by_name_and_newcomers_only_watch() {
     assert_eq!(state.players.len(), 1);
     host.tap("host_state", "Начать раунд").await;
     anna.tap("state", "100").await;
-    host.tap("host_state", "Зажечь кнопки").await;
     guest.send(json!({"type": "press", "at": null})).await;
     anna.press_when_lit().await;
     let game = table
@@ -512,7 +503,6 @@ async fn pause_keeps_the_buttons_dark() {
     host.tap("host_state", "Начать игру").await;
     host.tap("host_state", "Начать раунд").await;
     anna.tap("state", "100").await;
-    host.tap("host_state", "Зажечь кнопки").await;
     host.tap("host_state", "Пауза").await;
     anna.until("state", |m| {
         m["panel"]["title"] == "Пауза" && m["phase"]["name"] == "idle"
@@ -548,4 +538,122 @@ async fn pack_can_be_chosen_while_people_join() {
     table.session.new_game();
     let lobby = table.until(|s| s.game.is_none()).await;
     assert_eq!(lobby.pack_title.as_deref(), Some("Короткий"));
+}
+
+fn clip_pack() -> Pack {
+    let mut pack = short_pack("{ timers: { buzz: 1.5 } }");
+    for question in &mut pack.rounds[0].themes[0].questions {
+        question.text.clear();
+        question.media.audio = Some("song.mp3".into());
+    }
+    pack
+}
+
+#[tokio::test]
+async fn timer_starts_by_itself_after_the_clip() {
+    let mut table = Table::new(clip_pack()).await;
+    let mut anna = table.player("Анна").await;
+    let mut boris = table.player("Борис").await;
+    let mut host = table.host().await;
+    host.tap("host_state", "Начать игру").await;
+    host.tap("host_state", "Начать раунд").await;
+    anna.tap("state", "100").await;
+    anna.until("state", |m| {
+        m["phase"]["name"] == "open" && m["phase"]["closes_at"].is_null()
+    })
+    .await;
+    sleep(Duration::from_millis(1800)).await;
+    assert!(table.state.borrow().game.as_ref().unwrap().media_playing);
+
+    // A press during the clip counts, and the clip goes on after a wrong answer.
+    anna.send(json!({"type": "press", "at": null})).await;
+    host.tap("host_state", "Неверно").await;
+    table
+        .until(|s| s.game.as_ref().is_some_and(|g| g.media_playing))
+        .await;
+    table.session.media_finished();
+    boris
+        .until("state", |m| {
+            m["phase"]["name"] == "open" && !m["phase"]["closes_at"].is_null()
+        })
+        .await;
+    sleep(Duration::from_millis(230)).await; // the buttons light up with a short lead
+    boris.send(json!({"type": "press", "at": null})).await;
+    host.tap("host_state", "Верно").await;
+    boris
+        .until("state", |m| {
+            m["panel"]["title"] == "Верно!" && m["panel"]["note"] == "+100"
+        })
+        .await;
+
+    // Nobody presses the second one: the room closes it, the host only listens.
+    host.tap("host_state", "Дальше").await;
+    boris.tap("state", "200").await;
+    table
+        .until(|s| s.game.as_ref().is_some_and(|g| g.media_playing))
+        .await;
+    table.session.media_finished();
+    table
+        .until_phase(|p| matches!(p, Phase::Reveal { attempts, .. } if attempts.is_empty()))
+        .await;
+}
+
+#[tokio::test]
+async fn game_goes_on_when_everyone_able_to_press_is_out_during_a_clip() {
+    let mut table = Table::new(clip_pack()).await;
+    let mut anna = table.player("Анна").await;
+    let mut boris = table.player("Борис").await;
+    let mut host = table.host().await;
+    host.tap("host_state", "Начать игру").await;
+    host.tap("host_state", "Начать раунд").await;
+    boris.send(json!({"type": "leave"})).await;
+    table.until(|s| !s.players[1].connected).await;
+    anna.tap("state", "100").await;
+    anna.press_when_lit().await;
+    host.tap("host_state", "Неверно").await;
+    table
+        .until_phase(|p| matches!(p, Phase::Reveal { .. }))
+        .await;
+}
+
+#[tokio::test]
+async fn answered_players_may_press_the_next_question() {
+    let mut table = Table::new(short_pack("{}")).await;
+    let mut anna = table.player("Анна").await;
+    let _boris = table.player("Борис").await;
+    let mut host = table.host().await;
+    host.tap("host_state", "Начать игру").await;
+    host.tap("host_state", "Начать раунд").await;
+    anna.tap("state", "100").await;
+    anna.press_when_lit().await;
+    host.tap("host_state", "Неверно").await;
+    host.tap("host_state", "Показать ответ").await;
+    host.tap("host_state", "Дальше").await;
+    anna.tap("state", "200").await;
+    anna.press_when_lit().await;
+    table
+        .until_phase(|p| matches!(p, Phase::Answering { .. }))
+        .await;
+}
+
+#[tokio::test]
+async fn host_removes_a_player_and_ends_the_game_early() {
+    let mut table = Table::new(short_pack("{}")).await;
+    let mut ghost = table.player("Призрак").await;
+    let _anna = table.player("Анна").await;
+    let mut host = table.host().await;
+    host.tap("host_state", "Убрать игрока").await;
+    host.tap("host_state", "Призрак").await;
+    ghost.until("bye", |m| m["reason"] == "removed").await;
+    let lobby = table.until(|s| s.players.len() == 1).await;
+    assert_eq!(lobby.players[0].name, "Анна");
+    host.until("host_state", |m| {
+        m["panel"]["note"] == "Игроков в комнате: 1"
+    })
+    .await;
+    table.session.begin();
+    host.tap("host_state", "Пауза").await;
+    host.tap("host_state", "Закончить партию").await;
+    host.tap("host_state", "Начать игру").await;
+    table.until(|s| s.game.is_some()).await;
 }

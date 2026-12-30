@@ -14,7 +14,7 @@ use tauri::{
 
 use crate::library::Library;
 
-const NEW_PACK: &str = "format: 1\ntitle: \"\"\nrounds: []\n";
+const NEW_PACK: &str = "format: 2\ntitle: \"\"\nrounds: []\n";
 
 #[derive(Debug, Serialize)]
 pub struct Opened {

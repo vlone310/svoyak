@@ -27,7 +27,21 @@ jobs:
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Build the app for Apple Silicon and Intel
         working-directory: apps/desktop/src-tauri
-        run: npx --yes @tauri-apps/cli@2.13.1 build --target universal-apple-darwin --bundles app,dmg
+        run: npx --yes @tauri-apps/cli@2.13.1 build --target universal-apple-darwin --no-bundle
+      # macOS may still be scanning the fresh disk image when the script ejects it
+      # ("Resource busy"), so only the packing is repeated.
+      - name: Pack the .dmg
+        working-directory: apps/desktop/src-tauri
+        run: |
+          for attempt in 1 2 3; do
+            npx --yes @tauri-apps/cli@2.13.1 bundle --target universal-apple-darwin --bundles app,dmg && exit 0
+            for disk in /Volumes/Svoyak* /Volumes/dmg.*; do
+              if [ -d "$disk" ]; then hdiutil detach -force "$disk" || true; fi
+            done
+            rm -f "$GITHUB_WORKSPACE/$BUNDLE"/macos/rw.*.dmg "$GITHUB_WORKSPACE/$BUNDLE"/dmg/*.dmg
+            sleep 15
+          done
+          exit 1
       - name: Check the bundle
         run: |
           app="$BUNDLE/macos/Svoyak.app"

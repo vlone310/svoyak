@@ -33,13 +33,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 format!("В комнате: {}", names.join(", "))
             }
             Some(game) => {
+                if game.media_playing {
+                    // The terminal cannot play clips.
+                    session.media_finished();
+                }
                 let scores: Vec<_> = game
                     .players
                     .iter()
                     .map(|p| format!("{} {}", p.name, p.score))
                     .collect();
                 let now = match &game.phase {
-                    Phase::Reading { question, .. } => format!("Вопрос: {}", question.text),
+                    Phase::Reading { question }
+                    | Phase::Buzzing { question, .. }
+                    | Phase::Answering { question, .. }
+                    | Phase::FinalAnswers { question, .. } => format!("Вопрос: {}", question.text),
                     Phase::Reveal { answer, .. } => format!("Ответ: {answer}"),
                     Phase::GameOver { .. } => "Игра окончена".into(),
                     _ => game.round.name.clone(),

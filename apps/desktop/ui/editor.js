@@ -353,8 +353,8 @@ const issues = (key = "") => el("ul", { className: "issues", hidden: true, "data
 
 const TIMERS = [
   ["choose", "Выбор вопроса"],
-  ["reading", "Чтение вопроса"],
-  ["buzz", "Ожидание кнопки"],
+  ["reading", "Чтение вопроса", "сам"],
+  ["buzz", "Раздумье до кнопки"],
   ["answer", "Ответ"],
   ["reveal", "Показ ответа"],
   ["false_start", "Блокировка за фальстарт"],
@@ -396,6 +396,7 @@ function packScreen() {
       el("h2", { textContent: "Правила" }),
       checkbox("Снимать очки за неверный ответ", rules.wrong_answer_penalty, (on) => (rules.wrong_answer_penalty = on)),
       checkbox("Запоминать, кто нажал следующим, пока отвечает другой", rules.queue_presses, (on) => (rules.queue_presses = on)),
+      checkbox("Фальстарт: кнопки закрыты, пока вопрос читают или играет ролик", rules.false_starts, (on) => (rules.false_starts = on)),
       checkbox("Кота в мешке можно оставить себе", rules.cat_to_self, (on) => (rules.cat_to_self = on)),
       field("Кто начинает второй и следующие раунды", starter),
       field(
@@ -404,11 +405,11 @@ function packScreen() {
         "Если не задан, подбирается по ценам раунда.",
       ),
       el("h2", { textContent: "Таймеры, в секундах" }),
-      el("p", { className: "field" }, "Пустое поле отключает таймер: дальше ведёт ведущий или игрок."),
+      el("p", { className: "field" }, "Пустое поле отключает таймер: дальше ведёт ведущий или игрок. Время на чтение, если его не задать, считается по длине вопроса и добавляется к раздумью."),
       el(
         "div",
         { className: "timers" },
-        ...TIMERS.map(([key, label]) =>
+        ...TIMERS.map(([key, label, empty]) =>
           el(
             "label",
             {},
@@ -416,7 +417,7 @@ function packScreen() {
             numberInput(rules.timers[key], (value) => (rules.timers[key] = value), {
               step: "any",
               min: 0.1,
-              placeholder: "нет",
+              placeholder: empty ?? "нет",
             }),
           ),
         ),
@@ -715,6 +716,11 @@ function renderPanel() {
             numberInput(question.price, optional("price"), { min: 1, placeholder: columnPrices()[q] }),
           ),
         ]),
+    field(
+      "Время на этот вопрос, в секундах",
+      numberInput(question.time, optional("time"), { step: "any", min: 0.1, placeholder: "как в правилах" }),
+      question.media?.audio || question.media?.video ? "Отсчёт начнётся, когда ролик доиграет." : "Вместе с чтением вопроса.",
+    ),
     field("Пояснение к ответу, для всех", textArea(question.comment, optional("comment"))),
     mediaField("Показать с ответом", question, "answer_media"),
     field("Подсказка ведущему", textArea(question.host_note, optional("host_note"))),

@@ -165,10 +165,28 @@ impl Buzzer {
 
     /// A new question: earlier locks and exclusions are lifted.
     pub fn start_reading(&mut self, now: Duration) {
+        self.reset();
+        self.phase = Phase::Reading { since: now };
+    }
+
+    /// A new question without reading time: earlier locks and exclusions are lifted,
+    /// and the buzzers wait to be lit.
+    pub fn reset(&mut self) {
         self.players
             .values_mut()
             .for_each(|p| *p = PlayerButton::default());
-        self.phase = Phase::Reading { since: now };
+        self.phase = Phase::Idle;
+    }
+
+    /// Limits the time to press while the buzzers are already lit; presses that
+    /// have been made still count.
+    pub fn limit(&mut self, now: Duration, window: Duration) {
+        if let Phase::Open {
+            open_at, closes_at, ..
+        } = &mut self.phase
+        {
+            *closes_at = Some(now.max(*open_at) + window);
+        }
     }
 
     /// Lights the buzzers after `open_lead`; `window` limits the time to press.
@@ -460,6 +478,32 @@ mod tests {
         let mut b = opened(Some(ms(5000)));
         assert_eq!(b.poll(ms(7250), &mut rng()), Some(Decision::Nobody));
         assert_eq!(b.phase(), &Phase::Idle);
+    }
+
+    #[test]
+    fn limit_can_be_set_while_lit() {
+        let mut b = opened(None);
+        assert_eq!(b.deadline(), None);
+        b.limit(ms(9000), ms(5000));
+        assert_eq!(
+            b.press(A, Some(ms(13_999)), ms(14_100)),
+            PressOutcome::Accepted
+        );
+        assert_eq!(
+            b.press(B, Some(ms(14_001)), ms(14_101)),
+            PressOutcome::Ignored
+        );
+        assert_eq!(winner(&mut b, ms(14_249)), Some(A));
+    }
+
+    #[test]
+    fn reset_lifts_exclusions_and_early_presses_are_free() {
+        let mut b = opened(None);
+        b.exclude(A);
+        b.reset();
+        b.open(ms(5000), None);
+        assert_eq!(b.press(A, Some(ms(5100)), ms(5101)), PressOutcome::Ignored);
+        assert_eq!(b.press(A, Some(ms(5200)), ms(5201)), PressOutcome::Accepted);
     }
 
     #[test]

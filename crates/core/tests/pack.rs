@@ -45,7 +45,7 @@ rounds:
 fn reports_every_problem_with_its_place() {
     let found = problems(
         r#"
-format: 2
+format: 9
 title: " "
 rules: {timers: {buzz: 0}, auction_step: 0}
 rounds:
@@ -66,7 +66,7 @@ final:
 "#,
     );
     for expected in [
-        "format: версия 2 не поддерживается, нужна 1",
+        "format: версия 9 не поддерживается, нужна 2",
         "title: пустое название",
         "rules.timers.buzz: нужно число секунд от 0.1 до 86400 или null",
         "rules.auction_step: шаг должен быть больше нуля",
@@ -163,4 +163,19 @@ fn unfinished_pack_opens_with_problems_that_point_to_their_place() {
         (at.round, at.theme, at.question),
         (Some(0), Some(0), Some(0))
     );
+}
+
+#[test]
+fn old_packs_get_a_longer_time_to_press_unless_they_set_their_own() {
+    let load = |format: u32, timers: &str| {
+        let source =
+            format!("format: {format}\ntitle: Т\nrules: {{timers: {{{timers}}}}}\nrounds: []\n");
+        let pack = Pack::parse(&source).unwrap();
+        assert_eq!(pack.format, svoyak_core::FORMAT);
+        pack.rules.timers.buzz
+    };
+    assert_eq!(load(1, "buzz: 3.0, reading: null"), Some(10.0));
+    assert_eq!(load(1, "buzz: 5"), Some(5.0));
+    assert_eq!(load(1, "buzz: null"), None);
+    assert_eq!(load(2, "buzz: 3"), Some(3.0));
 }

@@ -10,6 +10,10 @@ pub struct Rules {
     /// Remember presses while another player is answering: after a wrong answer
     /// the next in the queue answers at once. On TV players press again.
     pub queue_presses: bool,
+    /// Keep the buttons closed while the question is read or its clip plays,
+    /// and lock the button of whoever presses too early. Off by default:
+    /// players may press as soon as the question is on screen.
+    pub false_starts: bool,
     /// Allow keeping the cat in the bag.
     pub cat_to_self: bool,
     /// Auction bid step. Defaults to the greatest common divisor of the round's prices.
@@ -24,6 +28,7 @@ impl Default for Rules {
             timers: Timers::default(),
             wrong_answer_penalty: true,
             queue_presses: false,
+            false_starts: false,
             cat_to_self: false,
             auction_step: None,
             round_starter: RoundStarter::LowestScore,
@@ -46,9 +51,12 @@ pub struct Timers {
     pub intro: Option<f64>,
     /// Picking a question; on timeout the first cheapest one is taken.
     pub choose: Option<f64>,
-    /// Reading the question; without a timer the host opens the buttons.
+    /// Time to read the question, added to `buzz`, `answer` or `final_answer`.
+    /// Unlike the other timers, `null` means that it depends on the question,
+    /// see [`Question::reading_time`](crate::Question::reading_time).
     pub reading: Option<f64>,
-    /// How long to wait for a press once the buttons are open.
+    /// How long to think before pressing the button. Starts when the question
+    /// has been read and its clip has ended.
     pub buzz: Option<f64>,
     /// Time to answer. On timeout the decision stays with the host.
     pub answer: Option<f64>,
@@ -76,7 +84,7 @@ impl Default for Timers {
             intro: Some(5.0),
             choose: Some(30.0),
             reading: None,
-            buzz: Some(3.0),
+            buzz: Some(10.0),
             answer: Some(10.0),
             reveal: None,
             cat: Some(20.0),

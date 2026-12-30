@@ -4,10 +4,13 @@ use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Rules;
+use crate::{Rules, Timers};
 
 /// Format version this build understands.
-const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
+
+/// Allowed length of any timer.
+const SECONDS: std::ops::RangeInclusive<f64> = 0.1..=86_400.0;
 
 /// Question pack. The format is described in `docs/pack-format.md`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +84,9 @@ pub struct Question {
     pub price: Option<i64>,
     #[serde(rename = "type")]
     pub kind: QuestionType,
+    /// Seconds to think over this question instead of the time from the rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
     /// Theme of the cat in the bag, if it differs from the one on the board.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cat_theme: Option<String>,
@@ -112,12 +118,27 @@ pub struct Media {
 }
 
 impl Question {
+    /// Seconds it takes to read the question from the screen or to listen to the host.
+    pub fn reading_time(&self) -> f64 {
+        let text = match self.text.trim().chars().count() {
+            0 => 0.0,
+            length => 2.0 + length as f64 / 15.0,
+        };
+        let image = if self.media.image.is_some() { 3.0 } else { 0.0 };
+        text + image
+    }
+
     fn files(&self) -> impl Iterator<Item = &str> {
         self.media.files().chain(self.answer_media.files())
     }
 }
 
 impl Media {
+    /// Whether there is something that plays for a while.
+    pub fn has_clip(&self) -> bool {
+        self.audio.is_some() || self.video.is_some()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.files().next().is_none()
     }
@@ -198,8 +219,19 @@ impl Pack {
     }
 
     /// Parses a pack without validating its content: an unfinished pack is fine.
+    /// Packs of older formats are brought up to date.
     pub fn parse(source: &str) -> Result<Self, PackError> {
-        serde_saphyr::from_str(source).map_err(|e| PackError::Syntax(e.to_string()))
+        let mut pack: Self =
+            serde_saphyr::from_str(source).map_err(|e| PackError::Syntax(e.to_string()))?;
+        if pack.format == 1 {
+            pack.format = FORMAT;
+            // The editor wrote out every default. Three seconds were enough only
+            // while the host opened the buttons after reading.
+            if pack.rules.timers.buzz == Some(3.0) {
+                pack.rules.timers.buzz = Timers::default().buzz;
+            }
+        }
+        Ok(pack)
     }
 
     pub fn to_yaml(&self) -> Result<String, PackError> {
@@ -270,7 +302,7 @@ impl Pack {
 
     fn rule_problems(&self, out: &mut Vec<Problem>) {
         for (name, value) in self.rules.timers.named() {
-            if value.is_some_and(|v| !(0.1..=86_400.0).contains(&v)) {
+            if value.is_some_and(|v| !SECONDS.contains(&v)) {
                 out.push(
                     Spot::pack(&format!("rules.timers.{name}"))
                         .problem("нужно число секунд от 0.1 до 86400 или null"),
@@ -419,6 +451,9 @@ fn question_problems(spot: &Spot, q: &Question, out: &mut Vec<Problem>) {
         if price.is_some_and(|p| p <= 0) {
             out.push(spot.problem(format!("{name} должна быть больше нуля")));
         }
+    }
+    if q.time.is_some_and(|t| !SECONDS.contains(&t)) {
+        out.push(spot.problem("time: нужно число секунд от 0.1 до 86400"));
     }
     if spot.at.section != Section::Rounds && q.kind != QuestionType::Normal {
         out.push(spot.problem("спецвопросы бывают только в обычных раундах"));

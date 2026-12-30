@@ -47,8 +47,8 @@ pub enum Bid {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostCommand {
-    /// Move on: end the round intro, open the buttons after reading,
-    /// close an unanswered question or dismiss the revealed answer.
+    /// Move on: end the round intro, stop the clip and start the timer, open the
+    /// buttons early, close an unanswered question or dismiss the revealed answer.
     Continue,
     /// Accept or reject the answer.
     Judge {
@@ -100,6 +100,8 @@ pub enum Event {
         amount: i64,
     },
     QuestionShown,
+    /// The buttons work again after a wrong answer or for the first time after reading.
+    /// Without false starts they are open from [`Event::QuestionShown`].
     ButtonsOpened,
     FalseStart {
         player: PlayerId,

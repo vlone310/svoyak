@@ -97,21 +97,45 @@ async function playerMove() {
 }
 
 let presses = 0;
+let questions = 0;
+let asked = "";
+/** The host presses nothing: the timer starts by itself, after the clip if there is one. */
 async function buzz() {
   const open = [];
   for (const page of Object.values(phones)) {
     if ((await page.getAttribute("#buzz", "data-look")) === "open") open.push(page);
   }
   if (!open.length) return false;
+  // After a wrong answer the same question opens again.
+  const title = await host.innerText("#title");
+  if (title !== asked) {
+    asked = title;
+    questions++;
+    if (questions <= 3) {
+      // Give media time to load and play.
+      await sleep(1000);
+      shoot(`question-${questions}`);
+      await open[0].waitForFunction(() => document.getElementById("hint").textContent.startsWith("Осталось"), null, {
+        timeout: 30_000,
+      });
+    }
+    // Nobody presses the fourth question, and it must close without the host.
+    if (questions === 4) {
+      shoot("question-4");
+      await open[0].waitForFunction(() => document.querySelector("#panel h2")?.textContent === "Ответ на табло", null, {
+        timeout: 15_000,
+      });
+      return true;
+    }
+  }
   await snap(open[0], "buzzer");
   await open[presses++ % open.length].dispatchEvent("#buzz", "pointerdown");
   return true;
 }
 
-let questions = 0;
 async function hostMove() {
   const actions = await labels(host, "#actions .action");
-  let wanted = actions.find((a) => /^(Начать|Зажечь|Слушать|Принимать|Дальше)/.test(a));
+  let wanted = actions.find((a) => /^(Начать|Дальше)/.test(a));
   if (actions.includes("Верно")) {
     await snap(host, "host");
     for (const page of Object.values(phones)) {
@@ -120,12 +144,6 @@ async function hostMove() {
   }
   if (actions.includes("Верно")) wanted = presses % 4 === 3 ? "Неверно" : "Верно";
   if (!wanted) return false;
-  if (wanted === "Зажечь кнопки") {
-    questions++;
-    // Give media time to load and play.
-    if (questions <= 3) await sleep(2500);
-    shoot(`question-${Math.min(questions, 4)}`);
-  }
   if (wanted === "Дальше" && questions <= 3) {
     await sleep(500);
     shoot(`answer-${questions}`);
@@ -139,7 +157,7 @@ while (!(await labels(host, "#actions .action")).includes("Новая парти
     shoot("stuck");
     throw new Error(`game did not finish, host sees: ${await host.innerText("body")}`);
   }
-  if (questions === 5 && !taken.has("reloaded")) {
+  if (questions === 4 && !taken.has("reloaded")) {
     // A phone that lost the page returns to its seat.
     taken.add("reloaded");
     await phones["Борис"].reload();
