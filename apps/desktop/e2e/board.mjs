@@ -62,6 +62,7 @@ const game = (phase, extra = {}) => ({
   timer: { remaining_ms: 6200, total_ms: 10000 },
   round_timer: null,
   paused: false,
+  media_playing: false,
   ...extra,
 });
 const FINAL = { round: { index: 3, name: "Финал", kind: "final" }, board: [] };
@@ -102,22 +103,22 @@ const SCREENS = {
   "cat-price": game({ type: "cat_price", player: 1, theme: "Столицы мира", options: [100, 500] }),
   "auction-start": game({ type: "auction", theme: "Химия", turn: 2, leader: null, high_bid: 0, all_in: false, out: [] }),
   auction: game({ type: "auction", theme: "Химия", turn: 1, leader: 2, high_bid: 1500, all_in: true, out: [3] }),
-  reading: game({ type: "reading", question: PLAIN, answerer: null }),
+  reading: game({ type: "reading", question: PLAIN }),
   buzzing: game({ type: "buzzing", question: PLAIN, attempted: [] }, { players: players(3).map((p) => ({ ...p, locked_ms: p.id === 3 ? 900 : 0 })) }),
   answering: game({ ...answering, question: PLAIN }),
   reveal: game({ ...reveal, question: PLAIN, answer: "Санкт-Петербург" }),
   "reveal-nobody": game({ ...reveal, question: PLAIN, answer: "Санкт-Петербург", attempts: [], comment: "Действие романа «Преступление и наказание» происходит летом 1865 года." }),
   "reveal-long": game({ ...reveal, question: LONG, answer: "Дмитрий Иванович Менделеев, он же автор учебника «Основы химии» и работы о метрологии", comment: "Галлий, скандий и германий открыли при его жизни. ".repeat(4) }, { players: players(10) }),
-  image: game({ type: "reading", question: question("Вопрос с картинкой.", { media: { image: "media/sunset.jpg" } }), answerer: 1 }),
-  "image-long": game({ type: "reading", question: { ...LONG, media: { image: "media/sunset.jpg" } }, answerer: 1 }),
-  sound: game({ type: "buzzing", question: question("Вопрос со звуком.", { media: { audio: "media/звук 1.mp3" } }), attempted: [] }),
+  image: game({ type: "reading", question: question("Вопрос с картинкой.", { media: { image: "media/sunset.jpg" } }) }),
+  "image-long": game({ type: "reading", question: { ...LONG, media: { image: "media/sunset.jpg" } } }),
+  sound: game({ type: "buzzing", question: question("Вопрос со звуком.", { media: { audio: "media/звук 1.mp3" } }), attempted: [] }, { media_playing: true, timer: null }),
   "final-themes": game({ type: "final_themes", player: 1, themes: [...THEMES, LONG_THEME].map((name, i) => ({ name, removed: i % 3 === 1 })) }, FINAL),
   "final-bets": game({ type: "final_bets", theme: "Великие реки", waiting: [1, 3] }, FINAL),
   "final-answers": game({ type: "final_answers", question: { ...PLAIN, price: null }, waiting: [1] }, FINAL),
   "final-judging": game({ type: "final_judging", question: { ...PLAIN, price: null }, player: 3, given: "Санкт-Петербург" }, FINAL),
   results: game({ type: "game_over", winners: [2] }, FINAL),
   "results-full": game({ type: "game_over", winners: [5, 10] }, { ...FINAL, players: players(10) }),
-  paused: game({ type: "reading", question: PLAIN, answerer: null }, { paused: true }),
+  paused: game({ type: "reading", question: PLAIN }, { paused: true }),
 };
 
 /** What the window receives: the room with a game in it. */
@@ -158,6 +159,7 @@ async function openBoard(options) {
         invoke: async (command, args) => {
           if (command === "snapshot") return { seq, state: first, pack_dir: "/pack" };
           if (command === "host_entry") return { url: "http://localhost/host", qr_svg: first.join_qr_svg };
+          if (command === "media_finished") window.reports = (window.reports ?? 0) + 1;
           if (command === "log" && args.message.startsWith("error")) throw new Error(args.message);
         },
         convertFileSrc: (path) => path,
@@ -209,7 +211,37 @@ await show(page, richer);
 assert.equal(await page.textContent(".player:nth-child(2) .delta"), "+300");
 await page.waitForFunction(() => /^1\s800$/.test(document.querySelector(".player:nth-child(2) .score").textContent), null, { timeout: 5000 });
 
-assert.deepEqual(problems, []);
+// The question's timer waits for the clip, and a press pauses it.
+const reports = () => page.evaluate(() => window.reports ?? 0);
+const clip = game({ type: "buzzing", question: question("Песня.", { media: { audio: "media/звук 1.mp3" } }), attempted: [] }, { media_playing: true, timer: null });
+await show(page, clip);
+assert.equal(await reports(), 0);
+await show(page, game({ ...answering, question: clip.phase.question }));
+assert.equal(await page.$eval("audio", (node) => node.paused), true);
+await show(page, clip);
+await page.$eval("audio", (node) => {
+  node.dispatchEvent(new Event("ended"));
+});
+assert.equal(await reports(), 0);
+await page.waitForFunction(() => window.reports === 1, null, { timeout: 20_000 });
+await show(page, SCREENS.board);
+
+// A host who is lost during a game can get back in from the board.
+const lost = { ...sessionState(SCREENS.board), host_connected: false };
+await page.evaluate((state) => window.show(state), lost);
+await page.click("#host-lost >> text=Войти как ведущий");
+await page.waitForSelector("#host-lost .qr");
+await show(page, SCREENS.board);
+assert.ok(await page.locator("#host-lost").isHidden());
+
+// A broken file must not stop the game.
+const broken = structuredClone(clip);
+broken.phase.question.media.audio = "media/none.mp3";
+await show(page, broken);
+await page.waitForFunction(() => window.reports >= 2, null, { timeout: 5000 });
+missing.splice(0, missing.length, ...missing.filter((path) => !path.endsWith("none.mp3")));
+
+assert.deepEqual(problems.filter((message) => !message.includes("none.mp3")), []);
 assert.deepEqual(missing, []);
 await browser.close();
 server.close();

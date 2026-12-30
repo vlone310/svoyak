@@ -149,7 +149,7 @@ h2 { font-family: var(--narrow); font-weight: 800; line-height: 1.05; }
 .roster li.seat { background: none; border: calc(var(--u) * 0.14) dashed var(--line); }
 
 /* Board */
-.board { display: grid; grid-auto-rows: minmax(0, 1fr); gap: var(--gap); }
+.board { display: grid; grid-template-rows: repeat(var(--rows), minmax(0, 1fr)) auto; gap: var(--gap); }
 .row { display: grid; grid-template-columns: 2.5fr repeat(var(--cells), minmax(0, 1fr)); gap: var(--gap); min-height: 0; }
 .theme, .cell { border-radius: var(--round); display: flex; min-width: 0; min-height: 0; background: var(--panel); box-shadow: var(--edge); font-family: var(--narrow); }
 .theme { overflow: hidden; padding: 0 calc(var(--u) * 1.8); font-size: calc(var(--u) * 3.9); font-weight: 800; line-height: 1; }
@@ -189,18 +189,23 @@ h2 { font-family: var(--narrow); font-weight: 800; line-height: 1.05; }
 .question.open .status { color: var(--gold); font: 800 calc(var(--u) * 2.9) / 1.2 var(--title); }
 .question.answered .status b { color: var(--who); }
 
-/* A strip of studio lamps, going out from both ends to the centre */
-.timer { height: calc(var(--u) * 1.3); margin-top: calc(var(--u) * 1.1); background: rgb(0 0 0 / 0.42); overflow: hidden; -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(100% / 48 - 100% / 260), transparent calc(100% / 48 - 100% / 260) calc(100% / 48)); mask: repeating-linear-gradient(90deg, #000 0 calc(100% / 48 - 100% / 260), transparent calc(100% / 48 - 100% / 260) calc(100% / 48)); }
-.timer i { display: block; height: 100%; background: linear-gradient(180deg, #fff3b8, var(--gold) 40%); transition: transform 100ms linear; }
-.timer.idle { visibility: hidden; }
-.timer.last i { background: linear-gradient(180deg, #ffc0c8, var(--red) 40%); }
+.clock { display: flex; align-items: center; gap: calc(var(--u) * 1.2); height: calc(var(--u) * 1.4); margin-top: calc(var(--u) * 1); }
+/* The digits are taller than the strip and may stick out a little: the space around it is free. */
+.clock b { min-width: 1.6em; text-align: right; font: 900 calc(var(--u) * 2.7) / 0.5 var(--narrow); font-variant-numeric: tabular-nums; }
+.clock.idle { visibility: hidden; }
+.clock.last b { color: var(--red-soft); }
+.board .clock { margin: calc(var(--u) * 0.2) 0; }
+/* A strip of studio lamps, going out from right to left */
+.timer { flex: 1; height: calc(var(--u) * 1.3); background: rgb(0 0 0 / 0.42); overflow: hidden; -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(100% / 48 - 100% / 260), transparent calc(100% / 48 - 100% / 260) calc(100% / 48)); mask: repeating-linear-gradient(90deg, #000 0 calc(100% / 48 - 100% / 260), transparent calc(100% / 48 - 100% / 260) calc(100% / 48)); }
+.timer i { display: block; height: 100%; transform-origin: 0 50%; background: linear-gradient(180deg, #fff3b8, var(--gold) 40%); transition: transform 100ms linear; }
+.last .timer i { background: linear-gradient(180deg, #ffc0c8, var(--red) 40%); }
 
 /* Round intro, special questions, final */
 .card { position: relative; display: grid; align-content: center; justify-items: center; gap: calc(var(--u) * 1.6); text-align: center; padding: calc(var(--u) * 2) calc(var(--u) * 4); }
 .card h1 { font-size: calc(var(--u) * 7.6); overflow-wrap: anywhere; max-width: 100%; text-shadow: 0 0.05em 0 var(--deep), 0 0.12em 0.4em rgb(0 0 0 / 0.5); }
 .card .lead { color: var(--gold); font: 800 calc(var(--u) * 5) / 1.05 var(--narrow); }
 .card .status b { color: var(--who); }
-.card .timer { width: calc(var(--u) * 70); max-width: 100%; }
+.card .clock { width: calc(var(--u) * 70); max-width: 100%; }
 .card .cat { height: calc(var(--u) * 21); margin-bottom: calc(var(--u) * -0.5); filter: drop-shadow(0 calc(var(--u) * 1) calc(var(--u) * 2) rgb(0 0 0 / 0.5)); }
 .card .bid { font: 900 calc(var(--u) * 17) / 0.86 var(--narrow); color: var(--gold); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; text-shadow: 0 0.04em 0 var(--deep), 0 0.08em 0.3em rgb(0 0 0 / 0.5); }
 .plain { list-style: none; padding: 0; }
@@ -263,6 +268,8 @@ h2 { font-family: var(--narrow); font-weight: 800; line-height: 1.05; }
 
 /* Overlays */
 #pause { position: fixed; inset: 0; display: grid; place-items: center; background: rgb(4 3 18 / 0.78); font: 900 calc(var(--u) * 11) / 1 var(--title); letter-spacing: -0.03em; pointer-events: none; }
+#host-lost { position: fixed; z-index: 1; right: calc(var(--u) * 2); top: calc(var(--u) * 2); max-width: calc(var(--u) * 52); display: grid; justify-items: end; gap: calc(var(--u) * 0.8); padding: calc(var(--u) * 1) calc(var(--u) * 1.4); border-radius: calc(var(--u) * 1.3); background: var(--night); box-shadow: 0 0 0 calc(var(--u) * 0.14) var(--red), 0 calc(var(--u) * 0.6) calc(var(--u) * 3) rgb(0 0 0 / 0.6); }
+#host-lost > p { font-weight: 600; color: var(--red-soft); }
 #toast { position: fixed; z-index: 1; left: 50%; top: calc(var(--u) * 2); transform: translateX(-50%); background: var(--white); color: #15113d; padding: calc(var(--u) * 1) calc(var(--u) * 1.8); border-radius: var(--round); font-weight: 600; box-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 3) rgb(0 0 0 / 0.5); }
 
 /* Motion. "enter" is set only when the screen changes, not on every update. */
@@ -286,10 +293,12 @@ h2 { font-family: var(--narrow); font-weight: 800; line-height: 1.05; }
   .board.deal .theme, .board.deal .cell { animation: deal 420ms calc(var(--i) * 28ms) var(--glide) backwards; }
   .board.enter:not(.deal) { animation: fade 260ms ease-out; }
 
+  /* Phones drop off for a second now and then, that is not worth a notice. */
+  #host-lost { animation: fade 300ms 3s backwards; }
   .question.open::after { animation: blink 700ms ease-in-out infinite alternate; }
   .question .answer.fresh { animation: pop 500ms var(--spring); }
   .sound.playing i { animation: level 620ms calc(var(--i) * -170ms) ease-in-out infinite alternate; }
-  .timer.last { animation: blink 300ms ease-in-out infinite alternate; }
+  .last .timer { animation: blink 300ms ease-in-out infinite alternate; }
   .player .delta.fresh { animation: lift 1900ms ease-out; }
   #confetti i { animation: fall var(--time) var(--wait) linear infinite; }
 

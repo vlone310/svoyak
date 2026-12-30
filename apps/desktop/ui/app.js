@@ -41,7 +41,8 @@ const names = (ids) => ids.map(nameOf).join(", ");
 const COLORS = ["#ff8a5c", "#57c8ff", "#ff86d0", "#b4ec51", "#b9a2ff", "#40e0c8", "#ffb347", "#8fb4ff", "#e8d3b0", "#e58bff"];
 const colorOf = (id) => COLORS[id % COLORS.length];
 const face = (player) => text("span", "face", [...player.name][0]?.toUpperCase() ?? "");
-const timerBar = () => el("div", { className: "timer idle" }, el("i"));
+const timerBar = () =>
+  el("div", { className: "clock idle" }, el("div", { className: "timer" }, el("i")), text("b", "", "0"));
 const qr = (svg, alt) =>
   el("img", { className: "qr", alt, src: `data:image/svg+xml,${encodeURIComponent(svg)}` });
 
@@ -88,6 +89,7 @@ function lobby() {
         ),
       ),
       text("p", "url", view.join_url),
+      text("p", "hint", "Клавиша F: на весь экран"),
     ),
     el(
       "div",
@@ -147,16 +149,23 @@ function hostPanel() {
         text("h2", "", "Ждём ведущего"),
         text("p", "", "По его коду видны ответы, поэтому код скрыт"),
       ),
-      el("button", {
-        className: "quiet",
-        textContent: "Войти как ведущий",
-        onclick: async () => {
-          hostEntry = (await call("host_entry")) ?? null;
-          draw();
-        },
-      }),
+      hostCodeButton(),
     );
   }
+  return hostCode();
+}
+
+const hostCodeButton = () =>
+  el("button", {
+    className: "quiet",
+    textContent: "Войти как ведущий",
+    onclick: async () => {
+      hostEntry = (await call("host_entry")) ?? null;
+      draw();
+    },
+  });
+
+function hostCode() {
   return el(
     "section",
     { className: "panel" },
@@ -181,6 +190,14 @@ function hostPanel() {
       }),
     ),
   );
+}
+
+/** The host's phone may die in the middle of a game, and only the lobby shows the way in. */
+function hostLost() {
+  const notice = $("host-lost");
+  notice.hidden = !view.game || view.host_connected || view.game.phase.type === "game_over";
+  if (notice.hidden) return notice.replaceChildren();
+  notice.replaceChildren(text("p", "", "Ведущий не на связи"), hostEntry ? hostCode() : hostCodeButton());
 }
 
 // Game screens, one per core phase
@@ -236,7 +253,7 @@ function board() {
       ),
     ),
   );
-  return el("section", { className: "board" }, ...rows);
+  return el("section", { className: "board", style: `--rows: ${rows.length}` }, ...rows, timerBar());
 }
 
 function catRecipient(phase) {
@@ -319,7 +336,7 @@ let mediaElements = new Map();
 
 /** Image, audio and video of a question. Sound pauses while somebody is answering. */
 function mediaNodes(media, phase) {
-  const playing = ["reading", "buzzing", "final_answers", "reveal"].includes(phase) && !view.game.paused;
+  const playing = (view.game.media_playing || phase === "reveal") && !view.game.paused;
   const kept = new Map();
   const nodes = [];
   for (const [kind, tag] of [["image", "img"], ["video", "video"], ["audio", "audio"]]) {
@@ -334,7 +351,11 @@ function mediaNodes(media, phase) {
         onload: fitAll,
         onloadedmetadata: fitAll,
         onplaying: () => log(`playing: ${media[kind]}`),
-        onerror: () => showError(`Не удалось показать файл «${media[kind]}»`),
+        onended: reportClips,
+        onerror: ({ currentTarget }) => {
+          showError(`Не удалось показать файл «${media[kind]}»`);
+          finish(currentTarget);
+        },
       });
     kept.set(src, node);
     nodes.push(node);
@@ -344,6 +365,37 @@ function mediaNodes(media, phase) {
   mediaElements = kept;
   return nodes;
 }
+
+/** Clips that failed or got stuck: there is nothing to wait for. */
+const finished = new WeakSet();
+function finish(node) {
+  finished.add(node);
+  reportClips();
+}
+
+/** The question's timer starts when every clip has been played or cannot be. */
+function reportClips() {
+  if (!view?.game?.media_playing || view.game.paused) return;
+  const clips = [...mediaElements.values()].filter((node) => node.tagName !== "IMG");
+  if (clips.every((node) => node.ended || finished.has(node))) call("media_finished");
+}
+
+const STUCK_SECONDS = 8;
+/** Where each clip was a second ago and for how long it has not moved. */
+const progress = new WeakMap();
+setInterval(() => {
+  if (!view?.game?.media_playing || view.game.paused) return;
+  for (const node of mediaElements.values()) {
+    if (node.tagName === "IMG" || node.ended || finished.has(node)) continue;
+    const last = progress.get(node);
+    const still = last?.time === node.currentTime ? last.still + 1 : 0;
+    progress.set(node, { time: node.currentTime, still });
+    if (still >= STUCK_SECONDS) {
+      showError("Ролик не играет, время пошло без него");
+      finish(node);
+    }
+  }
+}, 1000);
 
 const LEVELS = [0.3, 0.55, 0.85, 0.5, 1, 0.65, 0.9, 0.45, 0.7, 0.35];
 
@@ -356,19 +408,22 @@ function soundWave(playing) {
 }
 
 function play(node) {
-  if (node.ended) return;
+  if (node.ended || finished.has(node)) return;
   node.play().catch((error) => {
     // A pause right after the start is not a failure.
-    if (error.name !== "AbortError") showError("Не удалось включить звук или видео");
+    if (error.name === "AbortError") return;
+    // A file that cannot be shown has already reported itself.
+    if (!finished.has(node)) showError("Не удалось включить звук или видео");
+    finish(node);
   });
 }
 
 function questionStatus(phase) {
   switch (phase.type) {
     case "reading":
-      return phase.answerer === null ? "Слушаем вопрос" : `Играет ${nameOf(phase.answerer)}`;
+      return "Слушаем вопрос";
     case "buzzing":
-      return "Жмите кнопку!";
+      return view.game.media_playing ? "Жмите, как только узнаете ответ" : "Знаете ответ? Жмите!";
     case "reveal":
       return phase.attempts.length === 0
         ? "Никто не ответил"
@@ -460,7 +515,6 @@ function playerStatus(player) {
   if (["answering", "final_judging"].includes(phase.type) && phase.player === player.id) {
     return ["answering", "Отвечает"];
   }
-  if (phase.type === "reading" && phase.answerer === player.id) return ["answering", "Играет"];
   if (player.locked_ms > 0) return ["false_start", "Фальстарт"];
   if (phase.type === "choosing" && phase.player === player.id) return ["turn", "Выбирает"];
   if (["cat_recipient", "cat_price", "final_themes"].includes(phase.type)) {
@@ -575,6 +629,8 @@ function draw(before = view.game) {
   const { game } = view;
   const next = sceneOf(game);
   const entering = next !== scene;
+  // The same file may be used in several questions and must play from the start.
+  if (entering) mediaElements = new Map();
   const picked = entering ? pickedCell(before, game)?.getBoundingClientRect() : null;
   const node = game ? screens[game.phase.type](game.phase) : lobby();
   if (entering) node.classList.add("enter");
@@ -592,6 +648,8 @@ function draw(before = view.game) {
   if (entering) celebrate(game?.phase.type === "game_over");
   fitAll();
   if (picked) zoomFrom(picked, node);
+  hostLost();
+  reportClips();
 }
 
 function lightOf(game) {
@@ -614,7 +672,7 @@ function celebrate(on) {
 function shrink(node, box = node) {
   node.style.fontSize = "";
   let size = parseFloat(getComputedStyle(node).fontSize);
-  const smallest = size * 0.3;
+  const smallest = size * 0.25;
   while (size > smallest && (box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1)) {
     size *= 0.94;
     node.style.fontSize = `${size}px`;
@@ -643,13 +701,14 @@ addEventListener("resize", fitAll);
 document.fonts.ready.then(fitAll);
 
 function drawTimer() {
-  const bar = stage.querySelector(".timer");
+  const clock = stage.querySelector(".clock");
   const timer = view.game?.timer;
-  if (!bar) return;
-  bar.classList.toggle("idle", !timer);
+  if (!clock) return;
+  clock.classList.toggle("idle", !timer);
   if (!timer) return;
-  bar.classList.toggle("last", timer.remaining_ms <= 3000);
-  bar.firstElementChild.style.transform = `scaleX(${timer.remaining_ms / timer.total_ms})`;
+  clock.classList.toggle("last", timer.remaining_ms <= 3000);
+  clock.querySelector("b").textContent = Math.ceil(timer.remaining_ms / 1000);
+  clock.querySelector("i").style.transform = `scaleX(${timer.remaining_ms / timer.total_ms})`;
 }
 
 function update(next) {

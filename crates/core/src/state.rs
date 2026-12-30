@@ -23,6 +23,9 @@ pub struct GameState {
     pub timer: Option<Timer>,
     pub round_timer: Option<Timer>,
     pub paused: bool,
+    /// The question's clip is playing: the phase timer starts when the screen
+    /// reports the end with [`Game::media_finished`](crate::Game::media_finished).
+    pub media_playing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,10 +93,10 @@ pub enum Phase {
         options: Vec<i64>,
     },
     Auction(Auction),
-    /// The question is on screen, buttons are closed. If `answerer` is set, only they answer.
+    /// The question is on screen, but it is too early to press.
+    /// Happens only with [`Rules::false_starts`](crate::Rules::false_starts).
     Reading {
         question: QuestionView,
-        answerer: Option<PlayerId>,
     },
     Buzzing {
         question: QuestionView,

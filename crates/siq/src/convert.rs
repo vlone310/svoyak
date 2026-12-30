@@ -130,7 +130,7 @@ impl<R: Read + Seek> Converter<'_, R> {
 
         let title = package.name.trim();
         Ok(core::Pack {
-            format: 1,
+            format: core::FORMAT,
             title: if title.is_empty() {
                 "Пак без названия".into()
             } else {

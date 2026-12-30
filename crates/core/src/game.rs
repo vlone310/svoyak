@@ -35,6 +35,12 @@ struct Current {
     /// The only player allowed to answer: set for the cat in the bag and the auction.
     answerer: Option<PlayerId>,
     attempts: Vec<Attempt>,
+    /// The clip has ended, failed or was stopped. True if there is none.
+    media_done: bool,
+    /// Reading time not yet spent or given to a timer, in milliseconds.
+    reading_ms: u64,
+    /// What was left of the time to press when somebody pressed.
+    buzz_ms_left: u64,
 }
 
 impl Game {
@@ -82,6 +88,7 @@ impl Game {
             timer: None,
             round_timer: None,
             paused: false,
+            media_playing: false,
         };
         let mut game = Self {
             pack,
@@ -148,6 +155,9 @@ impl Game {
             }
             _ => Vec::new(),
         };
+        if self.state.media_playing && !actions.contains(&HostCommand::Continue) {
+            actions.push(HostCommand::Continue);
+        }
         if self.current.is_some() {
             actions.push(HostCommand::CancelQuestion);
         }
@@ -200,6 +210,10 @@ impl Game {
             return Err(CommandError::Paused);
         }
         match command {
+            HostCommand::Continue if self.state.media_playing => {
+                self.start_question_timer();
+                Ok(())
+            }
             HostCommand::Continue => match self.state.phase {
                 Phase::RoundIntro
                 | Phase::Reading { .. }
@@ -228,6 +242,15 @@ impl Game {
         Ok(std::mem::take(&mut self.events))
     }
 
+    /// The screen has played the question's clip or failed to: the timer starts.
+    /// Ignored if no clip is awaited.
+    pub fn media_finished(&mut self) -> Vec<Event> {
+        if self.state.media_playing && !self.state.paused {
+            self.start_question_timer();
+        }
+        std::mem::take(&mut self.events)
+    }
+
     /// Tells the game how much time has passed since the last call.
     pub fn advance(&mut self, elapsed: Duration) -> Vec<Event> {
         let mut left = elapsed.as_millis() as u64;
@@ -250,6 +273,9 @@ impl Game {
             let timers = [&mut self.state.timer, &mut self.state.round_timer];
             for timer in timers.into_iter().flatten() {
                 timer.remaining_ms = timer.remaining_ms.saturating_sub(step);
+            }
+            if let Some(current) = self.current.as_mut().filter(|_| self.state.media_playing) {
+                current.reading_ms = current.reading_ms.saturating_sub(step);
             }
             for player in &mut self.state.players {
                 player.locked_ms = player.locked_ms.saturating_sub(step);
@@ -311,7 +337,7 @@ impl Game {
                 };
                 self.apply_bid(auction.clone(), bid);
             }
-            Phase::Reading { .. } => self.finish_reading(),
+            Phase::Reading { .. } => self.open_buttons(),
             Phase::Buzzing { .. } => self.reveal(),
             Phase::Answering { player, .. } => {
                 let player = *player;
@@ -558,7 +584,11 @@ impl Game {
     }
 
     fn set_current(&mut self, question: Question, theme: String, price: Option<i64>) {
+        let reading = self.pack.rules.timers.reading;
         self.current = Some(Current {
+            media_done: !question.media.has_clip(),
+            reading_ms: millis(reading.unwrap_or_else(|| question.reading_time())),
+            buzz_ms_left: 0,
             view: QuestionView {
                 theme,
                 price,
@@ -751,37 +781,67 @@ impl Game {
     // ---- Question and button ----
 
     fn show_question(&mut self) {
-        let current = self.current();
-        let phase = Phase::Reading {
-            question: current.view.clone(),
-            answerer: current.answerer,
-        };
         self.events.push(Event::QuestionShown);
-        self.enter(phase, self.pack.rules.timers.reading);
-    }
-
-    fn finish_reading(&mut self) {
+        let current = self.current();
+        let question = current.view.clone();
         if self.state.round.kind == RoundKind::Final {
-            let phase = Phase::FinalAnswers {
-                question: self.current().view.clone(),
-                waiting: self.finalists.clone(),
-            };
-            self.enter(phase, self.pack.rules.timers.final_answer);
-        } else if let Some(player) = self.current().answerer {
+            let waiting = self.finalists.clone();
+            self.enter_question(Phase::FinalAnswers { question, waiting });
+        } else if let Some(player) = current.answerer {
             self.start_answer(player, Vec::new());
+        } else if self.pack.rules.false_starts {
+            self.enter_question(Phase::Reading { question });
         } else {
-            self.open_buttons();
+            let attempted = Vec::new();
+            self.enter_question(Phase::Buzzing {
+                question,
+                attempted,
+            });
         }
     }
 
     fn open_buttons(&mut self) {
-        let current = self.current();
         let phase = Phase::Buzzing {
-            question: current.view.clone(),
+            question: self.current().view.clone(),
             attempted: self.attempted(),
         };
         self.events.push(Event::ButtonsOpened);
-        self.enter(phase, self.pack.rules.timers.buzz);
+        self.enter_question(phase);
+    }
+
+    /// Enters a phase whose timer waits for the clip.
+    fn enter_question(&mut self, phase: Phase) {
+        self.enter(phase, None);
+        if self.current().media_done {
+            self.start_question_timer();
+        } else {
+            self.state.media_playing = true;
+        }
+    }
+
+    /// The clip is over or there was none.
+    fn start_question_timer(&mut self) {
+        self.state.media_playing = false;
+        let timers = self.pack.rules.timers.clone();
+        let current = self.current_mut();
+        current.media_done = true;
+        let reading = std::mem::take(&mut current.reading_ms);
+        let own = current.question.time.map(millis);
+        let whole = |base: Option<f64>| own.or_else(|| base.map(|s| millis(s) + reading));
+        let ms = match self.state.phase {
+            Phase::Reading { .. } if reading == 0 => return self.open_buttons(),
+            Phase::Reading { .. } => Some(reading),
+            Phase::Buzzing { ref attempted, .. } if !attempted.is_empty() => {
+                // After a wrong answer the others get the rest, but not too little.
+                let least = [own, timers.buzz.map(millis)].into_iter().flatten().min();
+                least.map(|least| least.max(self.current().buzz_ms_left))
+            }
+            Phase::Buzzing { .. } => whole(timers.buzz),
+            Phase::Answering { .. } => whole(timers.answer),
+            Phase::FinalAnswers { .. } => whole(timers.final_answer),
+            _ => return,
+        };
+        self.state.timer = ms.map(timer_ms);
     }
 
     fn buzz(&mut self, player: PlayerId) -> Done {
@@ -789,9 +849,8 @@ impl Game {
         if !self.state.players[index].active {
             return Err(CommandError::WrongPhase);
         }
-        let is_final = self.state.round.kind == RoundKind::Final;
         match &mut self.state.phase {
-            Phase::Reading { answerer: None, .. } if !is_final => {
+            Phase::Reading { .. } => {
                 let lock = self.pack.rules.timers.false_start.map_or(0, millis);
                 self.state.players[index].locked_ms = lock;
                 self.events.push(Event::FalseStart { player });
@@ -805,6 +864,8 @@ impl Game {
                     return Err(CommandError::Locked);
                 }
                 self.events.push(Event::Buzzed { player });
+                let left = self.state.timer.map_or(0, |t| t.remaining_ms);
+                self.current_mut().buzz_ms_left = left;
                 self.start_answer(player, Vec::new());
                 Ok(())
             }
@@ -843,7 +904,12 @@ impl Game {
             attempted: self.attempted(),
             queue,
         };
-        self.enter(phase, self.pack.rules.timers.answer);
+        if self.current().answerer.is_some() {
+            self.enter_question(phase);
+        } else {
+            // The clip, if it is still playing, waits for the verdict.
+            self.enter(phase, self.pack.rules.timers.answer);
+        }
     }
 
     fn attempted(&self) -> Vec<PlayerId> {
@@ -1198,6 +1264,7 @@ impl Game {
     fn enter(&mut self, phase: Phase, seconds: Option<f64>) {
         self.state.phase = phase;
         self.state.timer = seconds.map(timer);
+        self.state.media_playing = false;
     }
 
     /// These phases only start after `set_current`.
@@ -1268,7 +1335,10 @@ fn millis(seconds: f64) -> u64 {
 }
 
 fn timer(seconds: f64) -> Timer {
-    let ms = millis(seconds);
+    timer_ms(millis(seconds))
+}
+
+fn timer_ms(ms: u64) -> Timer {
     Timer {
         remaining_ms: ms,
         total_ms: ms,

@@ -102,7 +102,7 @@ $("join").addEventListener("submit", (event) => {
 $("again").addEventListener("click", () => location.reload());
 
 $("leave").addEventListener("click", () => {
-  if (confirm("Выйти из игры? Счёт не сохранится.")) connection.send({ type: "leave" });
+  if (confirm("Выйти из игры? Вернуться на своё место можно под тем же именем.")) connection.send({ type: "leave" });
 });
 
 function press(event) {
@@ -165,7 +165,7 @@ function render() {
   if (!connection.online) return paint("idle", "Нет связи", "");
 
   if (phase.name === "answering") {
-    if (phase.player === me) return paint("mine", "Отвечайте!", "Вы нажали первым");
+    if (phase.player === me) return paint("mine", "Отвечайте!", "Говорите вслух, ведущий слушает");
     const name = players.find((p) => p.id === phase.player)?.name ?? "другой игрок";
     return paint("idle", "Ждите", `Отвечает ${name}`);
   }
@@ -179,11 +179,16 @@ function render() {
   }
   const lit = phase.name === "open" && connection.until(phase.open_at) <= 0;
   if (!lit) {
-    if (phase.name === "open") redrawAt(phase.open_at);
+    if (phase.name === "open") {
+      redrawAt(phase.open_at);
+      if ($("buzz").dataset.look !== "reading") return paint("idle", "Готовьтесь", "");
+    }
     return paint("reading", "Слушайте", "Нажмёте раньше сигнала, и кнопка заблокируется");
   }
   if (you.pressed || pressedNow) return paint("pressed", "Нажато", "Определяем, кто первый");
   if (phase.closes_at !== null && connection.until(phase.closes_at) <= 0) return paint("idle", "Ждите", "Время вышло");
-  redrawAt(phase.closes_at);
-  paint("open", "Жми!", "");
+  if (phase.closes_at === null) return paint("open", "Жми!", "Нажмите, как только узнаете ответ");
+  const left = connection.until(phase.closes_at);
+  redraw = setTimeout(render, left % 1000 || 1000);
+  paint("open", "Жми!", `Осталось ${Math.ceil(left / 1000)} с`);
 }

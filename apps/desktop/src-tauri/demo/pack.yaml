@@ -1,9 +1,8 @@
 # Questions for the demo mode. Format: docs/pack-format.md
-format: 1
+format: 2
 title: Демо-пак
 rules:
   timers:
-    buzz: 8
     answer: 15
 rounds:
   - name: Первый раунд

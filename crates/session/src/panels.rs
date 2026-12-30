@@ -24,6 +24,8 @@ pub enum HostTap {
     PlayFor(PlayerId, PlayerCommand),
     /// Take the final bets or answers as they are.
     StopWaiting,
+    /// Take a player out of the room before the game.
+    Remove(PlayerId),
     Menu(HostMenu),
 }
 
@@ -36,6 +38,8 @@ pub enum HostMenu {
     PickScore,
     EditScore(PlayerId),
     PickChooser,
+    /// The only one that opens in the lobby.
+    PickRemoved,
 }
 
 /// An input field; the typed value turns it into a command.
@@ -154,25 +158,22 @@ pub fn player_panel(state: &GameState, me: PlayerId) -> Option<PlayerPanel> {
                 format!("{}. Ставку делает {turn}", bid_text(state, auction)),
             ))
         }
-        Phase::Reading { .. } if is_final => {
-            Some(message("Слушайте вопрос", "Ответ напишете здесь"))
-        }
-        Phase::Reading {
-            answerer: Some(player),
-            ..
-        } => Some(if *player == me {
-            message("Это ваш вопрос", "Слушайте, отвечать будете только вы")
-        } else {
-            message(
-                format!("Играет {}", name(state, *player)),
-                "На этот вопрос отвечает один игрок",
-            )
-        }),
         Phase::Reveal { .. } if is_final => Some(message("Ответы проверены", "Смотрите на табло")),
-        Phase::Reading { .. }
-        | Phase::Buzzing { .. }
-        | Phase::Answering { .. }
-        | Phase::Reveal { .. } => None,
+        Phase::Reveal { attempts, .. } => Some(match attempts.iter().find(|a| a.player == me) {
+            Some(mine) => message(
+                if mine.correct {
+                    "Верно!"
+                } else {
+                    "Неверно"
+                },
+                match mine.delta {
+                    0 => String::new(),
+                    delta => format!("{delta:+}").replace('-', "−"),
+                },
+            ),
+            None => message("Ответ на табло", ""),
+        }),
+        Phase::Reading { .. } | Phase::Buzzing { .. } | Phase::Answering { .. } => None,
         Phase::FinalThemes { player, .. } => Some(message(
             "Финал",
             format!("{} убирает тему", name(state, *player)),
@@ -335,7 +336,22 @@ pub fn spectator_panel() -> PlayerPanel {
     message("Партия уже идёт", "Вы сможете войти в следующую")
 }
 
-pub fn lobby_host_panel(pack: Option<&str>, players: usize, error: &str) -> HostPanel {
+pub fn lobby_host_panel(
+    pack: Option<&str>,
+    players: &[(PlayerId, &str)],
+    error: &str,
+    menu: HostMenu,
+) -> HostPanel {
+    if menu == HostMenu::PickRemoved && !players.is_empty() {
+        let remove =
+            |(id, name): &(PlayerId, &str)| tap(HostTap::Remove(*id), *name, ActionStyle::Plain);
+        let back = tap(HostTap::Menu(HostMenu::None), "Назад", ActionStyle::Plain);
+        return HostPanel {
+            title: "Кого убрать из комнаты?".into(),
+            actions: players.iter().map(remove).chain([back]).collect(),
+            ..HostPanel::default()
+        };
+    }
     let Some(pack) = pack else {
         return HostPanel {
             title: "Пак ещё не выбран".into(),
@@ -343,16 +359,27 @@ pub fn lobby_host_panel(pack: Option<&str>, players: usize, error: &str) -> Host
             ..HostPanel::default()
         };
     };
-    let note = match (error, players) {
+    let note = match (error, players.len()) {
         ("", 0) => "Ждём игроков: они входят по QR-коду с табло".into(),
         ("", n) => format!("Игроков в комнате: {n}"),
         (error, _) => format!("Не удалось начать: {error}"),
     };
-    let begin = PanelAction::new(encode(&HostTap::Begin), "Начать игру", ActionStyle::Primary);
+    let actions = vec![
+        tap(HostTap::Begin, "Начать игру", ActionStyle::Primary),
+        tap(
+            HostTap::Menu(HostMenu::PickRemoved),
+            "Убрать игрока",
+            ActionStyle::Plain,
+        ),
+    ];
     HostPanel {
         title: pack.into(),
         note,
-        actions: if players > 0 { vec![begin] } else { Vec::new() },
+        actions: if players.is_empty() {
+            Vec::new()
+        } else {
+            actions
+        },
         ..HostPanel::default()
     }
 }
@@ -372,7 +399,7 @@ pub fn host_panel(host: &HostState, menu: HostMenu) -> HostPanel {
             .collect()
     };
     match menu {
-        HostMenu::None => {}
+        HostMenu::None | HostMenu::PickRemoved => {}
         HostMenu::PickScore => {
             return HostPanel {
                 title: "Чей счёт исправить?".into(),
@@ -427,7 +454,10 @@ pub fn host_panel(host: &HostState, menu: HostMenu) -> HostPanel {
         };
         panel.answer = key.answer.clone();
     }
+    let leave = tap(HostTap::NewGame, "Закончить партию", ActionStyle::Plain)
+        .confirmed("Закончить партию? Счёт пропадёт, все вернутся в комнату.");
     if state.paused {
+        panel.actions.push(leave);
         return panel;
     }
     if let Some(player) = turn(&state.phase) {
@@ -471,6 +501,9 @@ pub fn host_panel(host: &HostState, menu: HostMenu) -> HostPanel {
             ActionStyle::Plain,
         ));
     }
+    if between_questions {
+        panel.actions.push(leave);
+    }
     panel
 }
 
@@ -480,7 +513,7 @@ fn host_title(state: &GameState) -> String {
         None => q.theme.clone(),
     };
     match &state.phase {
-        Phase::Reading { question: q, .. }
+        Phase::Reading { question: q }
         | Phase::Buzzing { question: q, .. }
         | Phase::Answering { question: q, .. }
         | Phase::Reveal { question: q, .. }
@@ -521,10 +554,6 @@ fn host_note(host: &HostState) -> String {
             .flatten()
     });
     let now = match &state.phase {
-        Phase::Reading {
-            answerer: Some(player),
-            ..
-        } => Some(format!("Отвечать будет {}", name(state, *player))),
         Phase::Answering {
             player,
             given: Some(given),
@@ -549,25 +578,28 @@ fn host_note(host: &HostState) -> String {
         }
         _ => None,
     };
-    now.into_iter().chain(hints).collect::<Vec<_>>().join("\n")
+    let clip = state
+        .media_playing
+        .then(|| "Играет ролик, время пойдёт после него".to_owned());
+    clip.into_iter()
+        .chain(now)
+        .chain(hints)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn host_action(state: &GameState, command: &HostCommand) -> PanelAction {
-    let is_final = state.round.kind == RoundKind::Final;
     let (label, style) = match command {
-        HostCommand::Continue => {
-            let label = match &state.phase {
-                Phase::RoundIntro => "Начать раунд",
-                Phase::Reading { .. } if is_final => "Принимать ответы",
-                Phase::Reading {
-                    answerer: Some(_), ..
-                } => "Слушать ответ",
-                Phase::Reading { .. } => "Зажечь кнопки",
-                Phase::Buzzing { .. } => "Никто не ответил",
-                _ => "Дальше",
-            };
-            (label.to_owned(), ActionStyle::Primary)
+        // The game goes on by itself, these only speed it up.
+        HostCommand::Continue if state.media_playing => {
+            ("Остановить ролик".into(), ActionStyle::Plain)
         }
+        HostCommand::Continue => match &state.phase {
+            Phase::RoundIntro => ("Начать раунд".into(), ActionStyle::Primary),
+            Phase::Reading { .. } => ("Открыть кнопки".into(), ActionStyle::Plain),
+            Phase::Buzzing { .. } => ("Показать ответ".into(), ActionStyle::Plain),
+            _ => ("Дальше".into(), ActionStyle::Primary),
+        },
         HostCommand::Judge { correct: true } => ("Верно".into(), ActionStyle::Correct),
         HostCommand::Judge { correct: false } => ("Неверно".into(), ActionStyle::Wrong),
         HostCommand::Rejudge { attempt, correct } => {

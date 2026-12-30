@@ -45,7 +45,6 @@ fn buzz(game: &mut Game, player: PlayerId) {
 /// A normal question that `player` answers right.
 fn win(game: &mut Game, theme: usize, question: usize, player: PlayerId) {
     choose(game, theme, question);
-    go(game);
     buzz(game, player);
     judge(game, true);
     go(game);
@@ -73,7 +72,6 @@ fn full_game_from_first_round_to_final() {
 
     // Round 1. B is wrong, C is right and gets the turn.
     choose(&mut game, 0, 0);
-    go(&mut game);
     buzz(&mut game, B);
     judge(&mut game, false);
     buzz(&mut game, C);
@@ -95,7 +93,6 @@ fn full_game_from_first_round_to_final() {
         ("Градусники", &[A, B][..])
     );
     game.player(C, PlayerCommand::GiveCat { to: A }).unwrap();
-    go(&mut game);
     judge(&mut game, true);
     go(&mut game);
     assert_eq!(scores(&game), [300, -100, 100]);
@@ -103,7 +100,6 @@ fn full_game_from_first_round_to_final() {
     // Auction: A bids 200, nobody can afford to raise.
     choose(&mut game, 1, 1);
     bid(&mut game, A, Bid::Amount(200)).unwrap();
-    go(&mut game);
     judge(&mut game, false);
     go(&mut game);
     assert_eq!(scores(&game), [100, -100, 100]);
@@ -133,7 +129,6 @@ fn full_game_from_first_round_to_final() {
     assert_eq!(error, Err(CommandError::BadBid));
     game.player(B, PlayerCommand::SetCatPrice { price: 600 })
         .unwrap();
-    go(&mut game);
     judge(&mut game, false);
     go(&mut game);
     assert_eq!(scores(&game), [400, 0, 400]);
@@ -169,7 +164,6 @@ fn full_game_from_first_round_to_final() {
     game.player(C, PlayerCommand::FinalBet { amount: 700 })
         .unwrap();
 
-    go(&mut game);
     for (player, text) in [(C, "Репин"), (A, "Айвазовский")] {
         game.player(player, PlayerCommand::Answer { text: text.into() })
             .unwrap();
@@ -193,7 +187,6 @@ fn full_game_from_first_round_to_final() {
 #[test]
 fn game_never_stalls_when_nobody_acts() {
     let mut pack = example();
-    pack.rules.timers.reading = Some(5.0);
     pack.rules.timers.reveal = Some(5.0);
     let mut game = Game::new(pack, players()).unwrap();
     for _ in 0..500 {
@@ -209,7 +202,9 @@ fn game_never_stalls_when_nobody_acts() {
 
 #[test]
 fn answer_is_hidden_from_players_until_reveal() {
-    let mut game = started(example());
+    let mut pack = example();
+    pack.rules.false_starts = true;
+    let mut game = started(pack);
     choose(&mut game, 0, 1);
     for _ in 0..2 {
         let public = serde_json::to_string(game.state()).unwrap();
@@ -240,7 +235,9 @@ fn state_and_commands_survive_json() {
 
 #[test]
 fn false_start_locks_the_button() {
-    let mut game = started(example());
+    let mut pack = example();
+    pack.rules.false_starts = true;
+    let mut game = started(pack);
     choose(&mut game, 0, 0);
     let events = game.player(B, PlayerCommand::Buzz).unwrap();
     assert_eq!(events, [Event::FalseStart { player: B }]);
@@ -261,7 +258,6 @@ fn false_start_locks_the_button() {
 fn wrong_player_cannot_buzz_twice_and_everyone_wrong_reveals() {
     let mut game = started(example());
     choose(&mut game, 0, 0);
-    go(&mut game);
     buzz(&mut game, B);
     judge(&mut game, false);
     assert_eq!(
@@ -285,7 +281,6 @@ fn queued_press_answers_next() {
     pack.rules.queue_presses = true;
     let mut game = started(pack);
     choose(&mut game, 0, 0);
-    go(&mut game);
     for player in [B, C, A] {
         buzz(&mut game, player);
     }
@@ -303,7 +298,6 @@ fn queued_press_answers_next() {
 fn answer_timeout_waits_for_host() {
     let mut game = started(example());
     choose(&mut game, 0, 0);
-    go(&mut game);
     buzz(&mut game, B);
     assert_eq!(secs(&mut game, 60), [Event::TimeUp { player: B }]);
     assert!(secs(&mut game, 60).is_empty());
@@ -361,8 +355,7 @@ fn round_timer_ends_round_after_current_question() {
     let mut game = started(pack);
     choose(&mut game, 0, 0);
     assert_eq!(secs(&mut game, 11), [Event::RoundTimeUp]);
-    assert!(matches!(game.state().phase, Phase::Reading { .. }));
-    go(&mut game);
+    assert!(matches!(game.state().phase, Phase::Buzzing { .. }));
     go(&mut game);
     go(&mut game);
     assert_eq!(game.state().round.index, 1);
@@ -410,7 +403,6 @@ fn auction_goes_from_lowest_score_and_all_in_beats_only_all_in() {
         player: B,
         amount: 1550
     }));
-    go(&mut game);
     judge(&mut game, false);
     assert_eq!(scores(&game), [1000, 0, 1200]);
 }
@@ -421,12 +413,8 @@ fn poor_opener_plays_auction_at_nominal() {
     choose(&mut game, 1, 1);
     assert!(matches!(
         game.state().phase,
-        Phase::Reading {
-            answerer: Some(A),
-            ..
-        }
+        Phase::Answering { player: A, .. }
     ));
-    go(&mut game);
     judge(&mut game, true);
     assert_eq!(scores(&game), [200, 0, 0]);
 }
@@ -435,7 +423,6 @@ fn poor_opener_plays_auction_at_nominal() {
 fn host_can_fix_a_verdict_and_cancel_a_question() {
     let mut game = started(example());
     choose(&mut game, 0, 0);
-    go(&mut game);
     buzz(&mut game, B);
     judge(&mut game, false);
     buzz(&mut game, C);
@@ -456,7 +443,6 @@ fn host_can_fix_a_verdict_and_cancel_a_question() {
     assert_eq!(game.state().chooser, B);
 
     choose(&mut game, 0, 1);
-    go(&mut game);
     buzz(&mut game, A);
     judge(&mut game, false);
     assert_eq!(scores(&game), [-200, 100, -100]);
@@ -485,15 +471,13 @@ fn tie_is_settled_by_tiebreak_among_leaders() {
     secs(&mut game, 20);
     // Nobody made a bet, so everyone bet 1, and nobody answered either.
     secs(&mut game, 30);
-    go(&mut game);
-    secs(&mut game, 30);
+    secs(&mut game, 60);
     assert_eq!(scores(&game), [499, 499, 99]);
     go(&mut game);
 
     assert_eq!(game.state().round.kind, RoundKind::Tiebreak);
     go(&mut game);
     choose(&mut game, 0, 0);
-    go(&mut game);
     assert_eq!(
         game.player(C, PlayerCommand::Buzz),
         Err(CommandError::WrongPhase)
@@ -520,7 +504,6 @@ fn judge_can_be_replaced() {
     let mut game = Game::with_judge(example(), players(), Box::new(Exact)).unwrap();
     go(&mut game);
     choose(&mut game, 0, 0);
-    go(&mut game);
     buzz(&mut game, A);
     game.player(
         A,
@@ -543,11 +526,10 @@ fn judge_can_be_replaced() {
 /// Every command from `actions` really works.
 #[test]
 fn offered_host_actions_work() {
-    let script: [fn(&mut Game); 6] = [
+    let script: [fn(&mut Game); 5] = [
         |_| {},
         go,
         |g| choose(g, 0, 0),
-        go,
         |g| buzz(g, A),
         |g| drop(judge(g, true)),
     ];
@@ -690,10 +672,7 @@ fn cat_goes_to_an_opponent_unless_rules_allow_self() {
     game.player(A, PlayerCommand::GiveCat { to: A }).unwrap();
     assert!(matches!(
         game.state().phase,
-        Phase::Reading {
-            answerer: Some(A),
-            ..
-        }
+        Phase::Answering { player: A, .. }
     ));
 
     // With no opponents the cat stays with the only player.
@@ -702,10 +681,7 @@ fn cat_goes_to_an_opponent_unless_rules_allow_self() {
     choose(&mut solo, 2, 1);
     assert!(matches!(
         solo.state().phase,
-        Phase::Reading {
-            answerer: Some(A),
-            ..
-        }
+        Phase::Answering { player: A, .. }
     ));
 }
 
@@ -747,13 +723,11 @@ fn penalty_can_be_turned_off_but_own_bets_are_still_lost() {
     pack.rules.wrong_answer_penalty = false;
     let mut game = started(pack);
     choose(&mut game, 0, 0);
-    go(&mut game);
     buzz(&mut game, A);
     judge(&mut game, false);
     assert_eq!(scores(&game), [0, 0, 0]);
     game.host(HostCommand::CancelQuestion).unwrap();
     choose(&mut game, 1, 1);
-    go(&mut game);
     judge(&mut game, false);
     assert_eq!(scores(&game), [-200, 0, 0]);
 }
@@ -762,6 +736,7 @@ fn penalty_can_be_turned_off_but_own_bets_are_still_lost() {
 fn queue_respects_locks_attempts_and_solo_questions() {
     let mut pack = example();
     pack.rules.queue_presses = true;
+    pack.rules.false_starts = true;
     let mut game = started(pack);
     choose(&mut game, 0, 0);
     buzz(&mut game, C); // false start
@@ -781,7 +756,6 @@ fn queue_respects_locks_attempts_and_solo_questions() {
     go(&mut game);
 
     choose(&mut game, 1, 1);
-    go(&mut game);
     assert_eq!(
         game.player(C, PlayerCommand::Buzz),
         Err(CommandError::WrongPhase)
@@ -792,7 +766,6 @@ fn queue_respects_locks_attempts_and_solo_questions() {
 fn typed_answer_in_a_round_waits_for_the_host() {
     let mut game = started(example());
     choose(&mut game, 0, 0);
-    go(&mut game);
     buzz(&mut game, B);
     let answer = PlayerCommand::Answer {
         text: "Меркурий".into(),
@@ -848,7 +821,6 @@ fn single_theme_final_starts_with_bets_and_uses_the_judge() {
         .unwrap();
     game.player(B, PlayerCommand::FinalBet { amount: 200 })
         .unwrap();
-    go(&mut game);
     let answer = PlayerCommand::Answer {
         text: "Чайковский".into(),
     };
@@ -859,4 +831,157 @@ fn single_theme_final_starts_with_bets_and_uses_the_judge() {
     );
     game.player(B, answer).unwrap();
     assert_eq!(scores(&game), [400, 400, 0]);
+}
+
+fn total(game: &Game) -> Option<u64> {
+    game.state().timer.map(|t| t.total_ms)
+}
+
+/// The example with a clip in the first question.
+fn with_clip() -> Pack {
+    let mut pack = example();
+    let question = &mut pack.rounds[0].themes[0].questions[0];
+    question.text.clear();
+    question.media.audio = Some("song.mp3".into());
+    pack
+}
+
+#[test]
+fn players_may_press_at_once_and_time_depends_on_the_question() {
+    let mut pack = example();
+    let questions = &mut pack.rounds[0].themes[0].questions;
+    questions[0].text = "а".repeat(30);
+    questions[1].text = "а".repeat(300);
+    questions[2].time = Some(45.0);
+    let mut game = started(pack);
+    for expected in [14_000, 32_000, 45_000] {
+        let question = game.state().board[0].cells.iter().position(|c| !c.played);
+        choose(&mut game, 0, question.unwrap());
+        assert!(matches!(game.state().phase, Phase::Buzzing { .. }));
+        assert_eq!(total(&game), Some(expected));
+        secs(&mut game, 60);
+        assert!(matches!(game.state().phase, Phase::Reveal { .. }));
+        go(&mut game);
+    }
+}
+
+#[test]
+fn after_a_wrong_answer_the_rest_keep_their_time() {
+    let mut pack = example();
+    pack.rounds[0].themes[0].questions[0].text = "а".repeat(300);
+    let mut game = started(pack);
+    choose(&mut game, 0, 0);
+    secs(&mut game, 2);
+    buzz(&mut game, A);
+    judge(&mut game, false);
+    assert_eq!(total(&game), Some(30_000));
+    secs(&mut game, 29);
+    buzz(&mut game, B);
+    judge(&mut game, false);
+    assert_eq!(total(&game), Some(10_000));
+}
+
+#[test]
+fn timer_waits_for_the_clip() {
+    let mut game = started(with_clip());
+    choose(&mut game, 0, 0);
+    assert!(game.state().media_playing);
+    assert!(secs(&mut game, 600).is_empty());
+    assert_eq!(total(&game), None);
+
+    // A press stops the clip, a wrong answer resumes it.
+    buzz(&mut game, A);
+    assert!(!game.state().media_playing);
+    assert!(game.media_finished().is_empty());
+    judge(&mut game, false);
+    assert!(game.state().media_playing);
+    assert_eq!(total(&game), None);
+
+    game.media_finished();
+    assert!(!game.state().media_playing);
+    assert_eq!(total(&game), Some(10_000));
+    // Repeated reports do not restart the timer.
+    secs(&mut game, 4);
+    game.media_finished();
+    assert_eq!(game.state().timer.unwrap().remaining_ms, 6_000);
+    secs(&mut game, 6);
+    assert!(matches!(game.state().phase, Phase::Reveal { .. }));
+}
+
+#[test]
+fn host_can_stop_the_clip() {
+    let mut game = started(with_clip());
+    choose(&mut game, 0, 0);
+    assert!(game.host_state().actions.contains(&HostCommand::Continue));
+    go(&mut game);
+    assert!(matches!(game.state().phase, Phase::Buzzing { .. }));
+    assert_eq!(total(&game), Some(10_000));
+}
+
+#[test]
+fn text_beside_a_broken_clip_still_gets_reading_time() {
+    let mut pack = with_clip();
+    pack.rounds[0].themes[0].questions[0].text = "а".repeat(30);
+    let mut game = started(pack.clone());
+    choose(&mut game, 0, 0);
+    game.media_finished();
+    assert_eq!(total(&game), Some(14_000));
+
+    // During a long clip there was enough time to read.
+    let mut game = started(pack);
+    choose(&mut game, 0, 0);
+    secs(&mut game, 20);
+    game.media_finished();
+    assert_eq!(total(&game), Some(10_000));
+}
+
+#[test]
+fn clip_for_one_player_and_in_the_final() {
+    let mut pack = with_clip();
+    pack.rounds[0].themes[0].questions[0].kind = QuestionType::Auction;
+    let mut last = pack.rounds[0].themes[0].clone();
+    last.questions.truncate(1);
+    last.questions[0].kind = QuestionType::Normal;
+    pack.final_round.as_mut().unwrap().themes = vec![last];
+    let mut game = started(pack.clone());
+    choose(&mut game, 0, 0);
+    assert!(matches!(
+        game.state().phase,
+        Phase::Answering { player: A, .. }
+    ));
+    assert!(game.state().media_playing);
+    assert!(game.host_state().actions.contains(&HostCommand::Continue));
+    game.media_finished();
+    assert_eq!(total(&game), Some(15_000));
+
+    let mut game = at_final(pack, [500, 500, 0]);
+    go(&mut game);
+    for player in [A, B] {
+        game.player(player, PlayerCommand::FinalBet { amount: 1 })
+            .unwrap();
+    }
+    assert!(matches!(game.state().phase, Phase::FinalAnswers { .. }));
+    assert_eq!((game.state().media_playing, total(&game)), (true, None));
+    game.media_finished();
+    assert_eq!(total(&game), Some(30_000));
+}
+
+#[test]
+fn with_false_starts_buttons_open_by_themselves() {
+    let mut pack = with_clip();
+    pack.rules.false_starts = true;
+    pack.rounds[0].themes[0].questions[1].text = "а".repeat(30);
+    let mut game = started(pack);
+    choose(&mut game, 0, 0);
+    secs(&mut game, 60);
+    assert!(matches!(game.state().phase, Phase::Reading { .. }));
+    assert_eq!(game.media_finished(), [Event::ButtonsOpened]);
+    assert_eq!(total(&game), Some(10_000));
+    secs(&mut game, 10);
+    go(&mut game);
+
+    choose(&mut game, 0, 1);
+    assert_eq!(total(&game), Some(4_000));
+    assert_eq!(secs(&mut game, 4), [Event::ButtonsOpened]);
+    assert!(matches!(game.state().phase, Phase::Buzzing { .. }));
 }

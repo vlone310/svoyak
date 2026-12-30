@@ -1,5 +1,5 @@
 # Pack for the end-to-end test: every kind of media and every special question.
-format: 1
+format: 2
 title: Проверка
 rounds:
   - name: Первый раунд
@@ -18,6 +18,7 @@ rounds:
       - name: Разное
         questions:
           - text: Обычный вопрос.
+            time: 3
             answer: Ответ
           - text: Кот в мешке.
             type: cat

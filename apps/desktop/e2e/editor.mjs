@@ -24,7 +24,7 @@ const editor = `http://localhost:${server.address().port}/editor.html`;
 
 const core = (input, ...args) =>
   JSON.parse(execFileSync(join(root, "target/debug/examples/pack_json"), args, { input }).toString());
-const EMPTY = 'format: 1\ntitle: ""\nrounds: []\n';
+const EMPTY = 'format: 2\ntitle: ""\nrounds: []\n';
 
 let saved = null;
 const calls = [];
@@ -99,6 +99,15 @@ await page.waitForSelector("#panel .preview");
 await settle();
 assert.equal(question(0, 2, 1).media.image, "Кот.png");
 
+// A question may have its own time.
+const time = page.locator('#panel label:has-text("Время на этот вопрос") input');
+await time.fill("45");
+await settle();
+assert.equal(question(0, 2, 1).time, 45);
+await time.fill("");
+await settle();
+assert.equal(question(0, 2, 1).time, undefined);
+
 // Deleting can be undone.
 await page.click("text=Удалить вопрос");
 await settle();
@@ -134,6 +143,10 @@ await page.locator(".timers input").nth(1).fill("7.5");
 await settle();
 assert.equal(saved.rules.timers.choose, null);
 assert.equal(saved.rules.timers.reading, 7.5);
+assert.equal(saved.rules.false_starts, false);
+await page.click("text=Фальстарт");
+await settle();
+assert.equal(saved.rules.false_starts, true);
 
 // A new pack is stored on the first edit, and "Done" saves the last one.
 calls.length = 0;

@@ -170,6 +170,8 @@ pub(crate) enum Command {
     },
     Disconnected(Seat),
     StartReading,
+    NewQuestion,
+    Limit(Duration),
     Open(Option<Duration>),
     RejectAnswer(Option<Duration>),
     Close,
@@ -240,6 +242,17 @@ impl RoomHandle {
         self.send(Command::StartReading);
     }
 
+    /// A new question that can be answered at once: lifts earlier locks and
+    /// exclusions. [`Self::open`] comes next.
+    pub fn new_question(&self) {
+        self.send(Command::NewQuestion);
+    }
+
+    /// Gives the buzzers that are already lit this much time from now on.
+    pub fn limit(&self, window: Duration) {
+        self.send(Command::Limit(window));
+    }
+
     /// Lights the buzzers. With `window` the room itself reports
     /// [`RoomEvent::NobodyPressed`], counting presses made in time but delayed on the way.
     pub fn open(&self, window: Option<Duration>) {
@@ -251,7 +264,7 @@ impl RoomHandle {
         self.send(Command::RejectAnswer(window));
     }
 
-    /// Ignore the player's presses until the next [`Self::start_reading`].
+    /// Ignore the player's presses until the next question.
     pub fn exclude(&self, player: PlayerId) {
         self.send(Command::Exclude(player));
     }
@@ -307,6 +320,15 @@ struct Player {
     connection: Connection,
     panel: Option<PlayerPanel>,
     panel_revision: u64,
+}
+
+/// A name without control characters and extra spaces.
+fn clean(name: &str) -> String {
+    let printable: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    printable.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 type Connection = Option<(u64, Outbox)>;
@@ -471,6 +493,12 @@ impl Room {
                 self.emit(RoomEvent::PlayerDisconnected { player });
             }
             Command::StartReading => self.buzzer.start_reading(self.now()),
+            Command::NewQuestion => {
+                // Lighting the buzzers comes right after; phones need not see the gap.
+                self.buzzer.reset();
+                return;
+            }
+            Command::Limit(window) => self.buzzer.limit(self.now(), window),
             Command::Open(window) => {
                 let now = self.now();
                 let open_at = self.buzzer.open(now, window);
@@ -529,9 +557,9 @@ impl Room {
 
     fn join(&mut self, name: &str, token: Option<&str>, outbox: Outbox) -> Result<Seat, JoinError> {
         let known = token.and_then(|t| self.players.iter().position(|p| p.token == t));
-        let index = match known {
-            Some(index) => index,
-            None => self.register(name)?,
+        let (index, is_new) = match known.or_else(|| self.take_over(name)) {
+            Some(index) => (index, false),
+            None => (self.register(name)?, true),
         };
         let connection = self.new_connection();
         let player = &mut self.players[index];
@@ -545,7 +573,7 @@ impl Room {
         });
         player.connection = Some((connection, outbox));
 
-        if known.is_none() {
+        if is_new {
             let name = self.players[index].name.clone();
             self.emit(RoomEvent::PlayerJoined { player: id, name });
         } else if !was_connected {
@@ -574,12 +602,19 @@ impl Room {
         self.next_connection
     }
 
+    /// Another browser on the phone or a closed private tab loses the token, so a player
+    /// without connection can come back by name. The new token makes the old device ask
+    /// for another name if two people share this one.
+    fn take_over(&mut self, name: &str) -> Option<usize> {
+        let name = clean(name).to_lowercase();
+        let index = (self.players.iter())
+            .position(|p| p.connection.is_none() && p.name.to_lowercase() == name)?;
+        self.players[index].token = random_secret();
+        Some(index)
+    }
+
     fn register(&mut self, name: &str) -> Result<usize, JoinError> {
-        let printable: String = name
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
-        let name = printable.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = clean(name);
         if name.is_empty() {
             return Err(JoinError::NameEmpty);
         }

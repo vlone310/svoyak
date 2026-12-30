@@ -101,6 +101,12 @@ fn new_game(board: State<'_, Board>) {
     board.session.new_game();
 }
 
+/// The clip of the current question has ended or cannot be played.
+#[tauri::command]
+fn media_finished(board: State<'_, Board>) {
+    board.session.media_finished();
+}
+
 /// The host's page shows answers, so the window asks for its link only on request.
 #[tauri::command]
 fn host_entry(board: State<'_, Board>) -> HostEntry {
@@ -222,6 +228,7 @@ pub fn run() {
             log,
             begin,
             new_game,
+            media_finished,
             host_entry,
             open_host_page,
             toggle_fullscreen,

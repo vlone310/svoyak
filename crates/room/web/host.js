@@ -2,7 +2,7 @@ import { $, colorOf, Connection, element, initial, Panel } from "/common.js";
 
 const PHASES = {
   reading: "Читайте вопрос. Нажатие сейчас считается фальстартом",
-  open: "Кнопки горят, ждём первого",
+  open: "Игроки могут нажимать",
 };
 const BYE = {
   replaced: "Экран ведущего открыт на другом устройстве. Обновите страницу, чтобы вести отсюда.",
@@ -44,6 +44,16 @@ function face(player) {
   return node;
 }
 
+let countdown = 0;
+/** Seconds left to press, so that the host does not have to look at the board. */
+function showTime(phase) {
+  clearTimeout(countdown);
+  const left = connection.until(phase.closes_at);
+  if (left <= 0) return;
+  $("status").textContent = `${PHASES.open}, осталось ${Math.ceil(left / 1000)} с`;
+  countdown = setTimeout(() => showTime(phase), left % 1000 || 1000);
+}
+
 function render({ phase, players, panel, revision }) {
   $("host").hidden = false;
   for (const field of ["title", "question", "answer", "note"]) {
@@ -55,6 +65,8 @@ function render({ phase, players, panel, revision }) {
   const answering = phase.name === "answering" ? players.find((p) => p.id === phase.player) : null;
   $("status").textContent = answering ? `Отвечает ${answering.name}` : PHASES[phase.name] ?? "";
   $("status").classList.toggle("live", Boolean(answering));
+  clearTimeout(countdown);
+  if (phase.name === "open" && phase.closes_at !== null) showTime(phase);
   if (answering) {
     $("status").style.setProperty("--who", colorOf(answering.id));
     $("status").prepend(face(answering));
